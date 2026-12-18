@@ -1,0 +1,192 @@
+package com.siyam.tgapp
+
+import android.content.Context
+import android.os.Build
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.suspendCancellableCoroutine
+import org.drinkless.tdlib.Client
+import org.drinkless.tdlib.TdApi
+import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+class TdException(val code: Int, message: String) : Exception(message)
+
+/** Thin wrapper around the TDLib client: auth, chat listing, video listing, file streaming. */
+class TdRepo(private val ctx: Context) {
+
+    private var client: Client? = null
+    private var apiId = 0
+    private var apiHash = ""
+
+    val authState = MutableStateFlow<TdApi.AuthorizationState?>(null)
+
+    fun start(apiId: Int, apiHash: String) {
+        if (client != null) return
+        this.apiId = apiId
+        this.apiHash = apiHash
+        Client.execute(TdApi.SetLogVerbosityLevel(1))
+        client = Client.create({ obj -> onUpdate(obj) }, null, null)
+    }
+
+    private fun onUpdate(obj: TdApi.Object) {
+        if (obj is TdApi.UpdateAuthorizationState) {
+            val state = obj.authorizationState
+            if (state is TdApi.AuthorizationStateWaitTdlibParameters) {
+                val p = TdApi.SetTdlibParameters()
+                p.useTestDc = false
+                p.databaseDirectory = ctx.filesDir.absolutePath + "/td"
+                p.filesDirectory = ctx.filesDir.absolutePath + "/td-files"
+                p.databaseEncryptionKey = ByteArray(0)
+                p.useFileDatabase = true
+                p.useChatInfoDatabase = true
+                p.useMessageDatabase = true
+                p.useSecretChats = false
+                p.apiId = apiId
+                p.apiHash = apiHash
+                p.systemLanguageCode = "en"
+                p.deviceModel = Build.MODEL
+                p.systemVersion = Build.VERSION.RELEASE
+                p.applicationVersion = "0.1.0"
+                client?.send(p, null)
+            }
+            authState.value = state
+        }
+    }
+
+    // ---- calling helpers -------------------------------------------------
+
+    suspend fun call(f: TdApi.Function<*>): TdApi.Object = suspendCancellableCoroutine { cont ->
+        val c = client
+        if (c == null) {
+            cont.resumeWithException(TdException(-1, "TDLib not started"))
+        } else {
+            c.send(f) { r ->
+                if (r is TdApi.Error) cont.resumeWithException(TdException(r.code, r.message))
+                else cont.resume(r)
+            }
+        }
+    }
+
+    fun callBlocking(f: TdApi.Function<*>): TdApi.Object {
+        val c = client ?: throw IOException("TDLib not started")
+        val latch = CountDownLatch(1)
+        var result: TdApi.Object? = null
+        c.send(f) { r -> result = r; latch.countDown() }
+        latch.await()
+        val r = result!!
+        if (r is TdApi.Error) throw IOException("TDLib error ${r.code}: ${r.message}")
+        return r
+    }
+
+    // ---- auth ------------------------------------------------------------
+
+    suspend fun sendPhone(phone: String) { call(TdApi.SetAuthenticationPhoneNumber(phone, null)) }
+    suspend fun sendCode(code: String) { call(TdApi.CheckAuthenticationCode(code)) }
+    suspend fun sendPassword(pw: String) { call(TdApi.CheckAuthenticationPassword(pw)) }
+
+    // ---- chats -----------------------------------------------------------
+
+    suspend fun listChats(): List<Pair<Long, String>> {
+        try {
+            call(TdApi.LoadChats(TdApi.ChatListMain(), 200))
+        } catch (e: TdException) {
+            // 404 just means everything is already loaded
+        }
+        val chats = call(TdApi.GetChats(TdApi.ChatListMain(), 200)) as TdApi.Chats
+        return chats.chatIds.map { id ->
+            val chat = call(TdApi.GetChat(id)) as TdApi.Chat
+            id to chat.title
+        }
+    }
+
+    // ---- videos ----------------------------------------------------------
+
+    suspend fun loadVideos(chatId: Long, maxMessages: Int = 3000): List<VideoItem> {
+        val out = mutableListOf<VideoItem>()
+        var from = 0L
+        var fetched = 0
+        while (fetched < maxMessages) {
+            val msgs = (call(TdApi.GetChatHistory(chatId, from, 0, 100, false)) as TdApi.Messages).messages
+            if (msgs.isEmpty()) break
+            fetched += msgs.size
+            for (m in msgs) toItem(chatId, m)?.let { out.add(it) }
+            from = msgs.last().id
+        }
+        return out
+    }
+
+    private fun toItem(chatId: Long, m: TdApi.Message): VideoItem? {
+        val c = m.content
+        val file: TdApi.File
+        val fileName: String
+        val duration: Int
+        val caption: String
+        when (c) {
+            is TdApi.MessageVideo -> {
+                file = c.video.video
+                fileName = c.video.fileName ?: ""
+                duration = c.video.duration
+                caption = c.caption?.text ?: ""
+            }
+            is TdApi.MessageDocument -> {
+                val mime = c.document.mimeType ?: ""
+                val name = c.document.fileName ?: ""
+                val isVideo = mime.startsWith("video/") ||
+                    name.lowercase().let { it.endsWith(".mkv") || it.endsWith(".mp4") || it.endsWith(".webm") }
+                if (!isVideo) return null
+                file = c.document.document
+                fileName = name
+                duration = 0
+                caption = c.caption?.text ?: ""
+            }
+            else -> return null
+        }
+        val size = maxOf(file.size, file.expectedSize)
+        val label = caption.lineSequence().firstOrNull { it.isNotBlank() }?.trim()
+            ?: fileName.substringBeforeLast('.').ifBlank { "Video ${m.id}" }
+        val (series, episode) = parseSeries(label)
+        return VideoItem(chatId, m.id, file.id, size, label, series, episode, duration)
+    }
+
+    // ---- streaming -------------------------------------------------------
+
+    fun startDownload(fileId: Int, offset: Long) {
+        client?.send(TdApi.DownloadFile(fileId, 32, offset, 0, false), null)
+    }
+
+    fun cancelDownload(fileId: Int) {
+        client?.send(TdApi.CancelDownloadFile(fileId, false), null)
+    }
+
+    /** Blocks until bytes at [pos] are available locally, then returns up to [want] of them. */
+    fun readAt(fileId: Int, pos: Long, want: Int): ByteArray {
+        val began = System.currentTimeMillis()
+        var lastKick = began
+        while (true) {
+            val f = callBlocking(TdApi.GetFile(fileId)) as TdApi.File
+            val l = f.local
+            val total = maxOf(f.size, f.expectedSize)
+            val start = if (l.isDownloadingCompleted) 0L else l.downloadOffset
+            val end = if (l.isDownloadingCompleted) total else l.downloadOffset + l.downloadedPrefixSize
+            if (pos in start until end) {
+                val n = minOf(want.toLong(), end - pos)
+                val part = callBlocking(TdApi.ReadFilePart(fileId, pos, n)) as TdApi.FilePart
+                return part.data
+            }
+            val now = System.currentTimeMillis()
+            if (now - began > 90_000) throw IOException("Timed out waiting for Telegram download")
+            if (now - lastKick > 1_500) {
+                startDownload(fileId, pos)
+                lastKick = now
+            }
+            try {
+                Thread.sleep(150)
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw IOException("Interrupted")
+            }
+        }
+    }
+}

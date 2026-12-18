@@ -172,7 +172,7 @@ class TdRepo(private val ctx: Context) {
             val end = if (l.isDownloadingCompleted) total else l.downloadOffset + l.downloadedPrefixSize
             if (pos in start until end) {
                 val n = minOf(want.toLong(), end - pos)
-                val part = callBlocking(TdApi.ReadFilePart(fileId, pos, n)) as TdApi.FilePart
+                val part = callBlocking(TdApi.ReadFilePart(fileId, pos, n)) as TdApi.Data
                 return part.data
             }
             val now = System.currentTimeMillis()

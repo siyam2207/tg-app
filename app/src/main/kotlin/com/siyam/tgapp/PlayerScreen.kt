@@ -11,7 +11,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -136,7 +140,12 @@ fun PlayerScreen(repo: TdRepo, item: VideoItem, onClose: () -> Unit) {
                     .background(Color(0xAA000000))
                     .padding(12.dp),
             ) {
-                Text(item.title, color = Color.White, maxLines = 1)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onClose) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White)
+                    }
+                    Text(item.title, color = Color.White, maxLines = 1)
+                }
                 Slider(
                     value = positionMs,
                     valueRange = 0f..maxOf(durationMs, 1f),
@@ -159,7 +168,6 @@ fun PlayerScreen(repo: TdRepo, item: VideoItem, onClose: () -> Unit) {
                             player.playbackParameters = PlaybackParameters(s)
                         }) { Text("${s}x", color = if (speed == s) Color.Yellow else Color.White) }
                     }
-                    TextButton(onClick = onClose) { Text("Close", color = Color.White) }
                 }
             }
         }

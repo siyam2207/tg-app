@@ -9,6 +9,7 @@ data class VideoItem(
     val series: String,
     val episode: Int?,
     val durationSec: Int,
+    val thumbFileId: Int = 0,
 )
 
 private val EPISODE_RE = Regex(

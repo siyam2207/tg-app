@@ -123,11 +123,13 @@ class TdRepo(private val ctx: Context) {
         val fileName: String
         val duration: Int
         val caption: String
+        val thumb: Int
         when (c) {
             is TdApi.MessageVideo -> {
                 file = c.video.video
                 fileName = c.video.fileName ?: ""
                 duration = c.video.duration
+                thumb = c.video.thumbnail?.file?.id ?: 0
                 caption = c.caption?.text ?: ""
             }
             is TdApi.MessageDocument -> {
@@ -139,6 +141,7 @@ class TdRepo(private val ctx: Context) {
                 file = c.document.document
                 fileName = name
                 duration = 0
+                thumb = c.document.thumbnail?.file?.id ?: 0
                 caption = c.caption?.text ?: ""
             }
             else -> return null
@@ -147,7 +150,27 @@ class TdRepo(private val ctx: Context) {
         val label = caption.lineSequence().firstOrNull { it.isNotBlank() }?.trim()
             ?: fileName.substringBeforeLast('.').ifBlank { "Video ${m.id}" }
         val (series, episode) = parseSeries(label)
-        return VideoItem(chatId, m.id, file.id, size, label, series, episode, duration)
+        return VideoItem(chatId, m.id, file.id, size, label, series, episode, duration, thumb)
+    }
+
+    // ---- thumbnails ------------------------------------------------------
+
+    private val thumbCache = java.util.concurrent.ConcurrentHashMap<Int, String>()
+
+    suspend fun thumbPath(fileId: Int): String? {
+        thumbCache[fileId]?.let { return it }
+        return try {
+            val f = call(TdApi.DownloadFile(fileId, 1, 0, 0, true)) as TdApi.File
+            val path = f.local.path
+            if (f.local.isDownloadingCompleted && !path.isNullOrEmpty()) {
+                thumbCache[fileId] = path
+                path
+            } else null
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            null
+        }
     }
 
     // ---- streaming -------------------------------------------------------

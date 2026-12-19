@@ -179,6 +179,26 @@ class TdRepo(private val ctx: Context) {
         client?.send(TdApi.DownloadFile(fileId, 32, offset, 0, false), null)
     }
 
+    /** Removes the locally cached copy of a file (it stays on Telegram). */
+    fun deleteFile(fileId: Int) {
+        client?.send(TdApi.DeleteFile(fileId), null)
+    }
+
+    /** Deletes every cached download. */
+    suspend fun clearCache() {
+        val o = TdApi.OptimizeStorage()
+        o.size = 0
+        o.ttl = 0
+        o.count = 0
+        o.immunityDelay = 0
+        o.fileTypes = arrayOf()
+        o.chatIds = longArrayOf()
+        o.excludeChatIds = longArrayOf()
+        o.returnDeletedFileStatistics = false
+        o.chatLimit = 0
+        call(o)
+    }
+
     fun cancelDownload(fileId: Int) {
         client?.send(TdApi.CancelDownloadFile(fileId, false), null)
     }

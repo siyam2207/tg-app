@@ -38,6 +38,8 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
@@ -65,11 +67,11 @@ fun App(vm: AppVm) {
     val apiHash by vm.apiHash.collectAsStateWithLifecycle()
     val auth by vm.auth.collectAsStateWithLifecycle()
     val error by vm.error.collectAsStateWithLifecycle()
-    var playing by remember { mutableStateOf<VideoItem?>(null) }
+    var playing by remember { mutableStateOf<Pair<List<VideoItem>, Int>?>(null) }
 
     val nowPlaying = playing
     if (nowPlaying != null) {
-        PlayerScreen(vm.repo, nowPlaying) { playing = null }
+        PlayerScreen(vm.repo, nowPlaying.first, nowPlaying.second) { playing = null }
         return
     }
 
@@ -85,7 +87,7 @@ fun App(vm: AppVm) {
     } else if (state is TdApi.AuthorizationStateWaitPassword) {
         CenteredForm("Two-step password") { LoginStep("Password", "Verify", error, vm) { vm.sendPassword(it) } }
     } else if (state is TdApi.AuthorizationStateReady) {
-        Home(vm) { playing = it }
+        Home(vm) { list, i -> playing = list to i }
     } else {
         CenteredForm("Telegram: ${state.javaClass.simpleName}") {}
     }
@@ -135,7 +137,7 @@ private fun LoginStep(label: String, button: String, error: String?, vm: AppVm, 
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun Home(vm: AppVm, onPlay: (VideoItem) -> Unit) {
+private fun Home(vm: AppVm, onPlay: (List<VideoItem>, Int) -> Unit) {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var openSeries by remember { mutableStateOf<String?>(null) }
     val lib by vm.library.collectAsStateWithLifecycle()
@@ -256,7 +258,7 @@ private fun SeriesScreen(
     name: String,
     eps: List<VideoItem>,
     onBack: () -> Unit,
-    onPlay: (VideoItem) -> Unit,
+    onPlay: (List<VideoItem>, Int) -> Unit,
 ) {
     BackHandler(onBack = onBack)
     Scaffold(
@@ -284,7 +286,7 @@ private fun SeriesScreen(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         Spacer(Modifier.height(16.dp))
-                        Button(onClick = { eps.firstOrNull()?.let(onPlay) }) {
+                        Button(onClick = { if (eps.isNotEmpty()) onPlay(eps, 0) }) {
                             Icon(Icons.Filled.PlayArrow, null)
                             Spacer(Modifier.width(6.dp))
                             Text("Start watching")
@@ -293,8 +295,8 @@ private fun SeriesScreen(
                 }
                 HorizontalDivider()
             }
-            items(eps, key = { it.messageId }) { ep ->
-                EpisodeRow(vm.repo, ep) { onPlay(ep) }
+            items(eps.indices.toList(), key = { eps[it].messageId }) { i ->
+                EpisodeRow(vm.repo, eps[i]) { onPlay(eps, i) }
             }
         }
     }
@@ -306,6 +308,7 @@ private fun SettingsScreen(vm: AppVm, done: () -> Unit) {
     val chats by vm.chats.collectAsStateWithLifecycle()
     val current by vm.mainChatTitle.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
+    val keep by vm.keepCache.collectAsStateWithLifecycle()
 
     Column(Modifier.fillMaxSize()) {
         TopAppBar(title = { Text("Settings") })
@@ -315,6 +318,20 @@ private fun SettingsScreen(vm: AppVm, done: () -> Unit) {
             Text(current.ifBlank { "Not set" }, style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(8.dp))
             Button(onClick = { vm.loadChatList() }) { Text("Choose from my chats") }
+            Spacer(Modifier.height(16.dp))
+            Text("Storage", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Keep videos after watching")
+                    Text(
+                        "Off: each video is deleted from your phone when you leave it.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = keep, onCheckedChange = { vm.setKeepCache(it) })
+            }
+            TextButton(onClick = { vm.clearCache() }) { Text("Clear downloaded videos now") }
         }
         HorizontalDivider()
         LazyColumn(Modifier.fillMaxSize()) {

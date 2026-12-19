@@ -30,6 +30,16 @@ class AppVm(app: Application) : AndroidViewModel(app) {
     private val _chats = MutableStateFlow<List<Pair<Long, String>>>(emptyList())
     val chats: StateFlow<List<Pair<Long, String>>> = _chats
 
+    private val _keepCache = MutableStateFlow(prefs.getBoolean("keep_cache", false))
+    val keepCache: StateFlow<Boolean> = _keepCache
+
+    fun setKeepCache(v: Boolean) {
+        prefs.edit().putBoolean("keep_cache", v).apply()
+        _keepCache.value = v
+    }
+
+    fun clearCache() = run { repo.clearCache() }
+
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy
 

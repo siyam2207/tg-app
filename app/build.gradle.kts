@@ -20,6 +20,16 @@ android {
         }
     }
 
+    signingConfigs {
+        // Fixed key so every build is signed the same and updates install over the old app.
+        getByName("debug") {
+            storeFile = file("debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildFeatures {
         compose = true
     }

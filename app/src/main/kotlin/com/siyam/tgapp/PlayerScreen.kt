@@ -97,6 +97,12 @@ private val Panel = Color(0xCC202124)
 
 private const val DIALOG_SPEED = -1
 
+/** Speeds you can pick by holding and dragging left/right. Holding starts at 2x. */
+private val SPEED_STOPS = listOf(0.25f, 0.5f, 1f, 1.5f, 2f, 2.5f, 3f, 3.5f, 4f)
+private const val HOLD_START_INDEX = 4
+
+private fun speedLabel(s: Float): String = java.text.DecimalFormat("0.0#").format(s.toDouble())
+
 private class TrackOpt(val label: String, val group: Tracks.Group, val index: Int, val selected: Boolean)
 
 private fun trackOptions(player: Player, type: Int): List<TrackOpt> {
@@ -151,22 +157,22 @@ private fun Pill(text: String, onClick: () -> Unit) {
     ) { Text(text, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
 }
 
-/** The speed meter shown while holding and dragging: 0.1x - 4.0x in ten segments. */
+/** The speed meter shown while holding and dragging: one segment per speed stop. */
 @Composable
 private fun SpeedPanel(speed: Float) {
-    val filled = ceil((((speed - 0.1f) / 3.9f) * 10f).toDouble()).toInt().coerceIn(0, 10)
+    val filled = SPEED_STOPS.indexOfFirst { it >= speed }.let { if (it < 0) SPEED_STOPS.size else it + 1 }
     Column(
         Modifier
             .background(Panel, RoundedCornerShape(12.dp))
             .padding(horizontal = 20.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("%.1fX".format(speed), color = Accent, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Text("${speedLabel(speed)}X", color = Accent, fontSize = 20.sp, fontWeight = FontWeight.Bold)
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("0.1X", color = Color.White, fontSize = 14.sp)
+            Text("0.25X", color = Color.White, fontSize = 14.sp)
             Spacer(Modifier.width(10.dp))
-            Row(Modifier.width(220.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                for (i in 0 until 10) {
+            Row(Modifier.width(240.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                for (i in SPEED_STOPS.indices) {
                     Box(
                         Modifier
                             .weight(1f)
@@ -179,7 +185,7 @@ private fun SpeedPanel(speed: Float) {
             Text("4.0X", color = Color.White, fontSize = 14.sp)
         }
         Spacer(Modifier.height(6.dp))
-        Text("▶▶ %.1fX speed playing".format(speed), color = Color.White, fontWeight = FontWeight.SemiBold)
+        Text("◀ slower   ${speedLabel(speed)}X speed playing   faster ▶", color = Color.White, fontWeight = FontWeight.SemiBold)
     }
 }
 
@@ -436,19 +442,20 @@ fun PlayerScreen(repo: TdRepo, queue: List<VideoItem>, startIndex: Int, onClose:
                         }
 
                         if (!finishedEarly) {
-                            // press and hold: 2x; drag up/down to change speed
+                            // press and hold: 2x; drag left/right to change speed
                             holdSpeed = 2f
                             holdDragged = false
                             fastHold = true
                             exo.playbackParameters = PlaybackParameters(2f)
-                            val unit = 120.dp.toPx()
+                            val stepPx = 44.dp.toPx()
                             while (true) {
                                 val ev = awaitPointerEvent()
                                 val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
                                 if (!ch.pressed) break
-                                val dy = down.position.y - ch.position.y
-                                val s = (((2f + dy / unit) * 10f).roundToInt() / 10f).coerceIn(0.1f, 4.0f)
-                                if (abs(dy) > 12.dp.toPx()) holdDragged = true
+                                val dx = ch.position.x - down.position.x
+                                val steps = (dx / stepPx).toInt()
+                                val s = SPEED_STOPS[(HOLD_START_INDEX + steps).coerceIn(0, SPEED_STOPS.lastIndex)]
+                                if (abs(dx) > 12.dp.toPx()) holdDragged = true
                                 if (s != holdSpeed) {
                                     holdSpeed = s
                                     exo.playbackParameters = PlaybackParameters(s)
@@ -535,7 +542,7 @@ fun PlayerScreen(repo: TdRepo, queue: List<VideoItem>, startIndex: Int, onClose:
                     SpeedPanel(holdSpeed)
                 } else {
                     Text(
-                        "▶▶ %.1fX".format(holdSpeed),
+                        "▶▶ ${speedLabel(holdSpeed)}X",
                         color = Accent,
                         fontWeight = FontWeight.Bold,
                         fontSize = 20.sp,
@@ -696,7 +703,7 @@ fun PlayerScreen(repo: TdRepo, queue: List<VideoItem>, startIndex: Int, onClose:
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Pill("+85") { seekBy(85_000) }
-                        Pill("%.2fx".format(speed).replace(".00x", ".0x").replace(Regex("(\\.\\d)0x"), "$1x")) { dialog = DIALOG_SPEED }
+                        Pill("${speedLabel(speed)}x") { dialog = DIALOG_SPEED }
                     }
                 }
             }
@@ -712,7 +719,7 @@ fun PlayerScreen(repo: TdRepo, queue: List<VideoItem>, startIndex: Int, onClose:
                 title = { Text("Playback speed") },
                 text = {
                     Column {
-                        Text("%.2fx".format(speed), color = Accent, fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                        Text("${speedLabel(speed)}x", color = Accent, fontWeight = FontWeight.Bold, fontSize = 20.sp)
                         Slider(
                             value = speed,
                             onValueChange = { setSpeed((it * 20f).roundToInt() / 20f) },
@@ -722,9 +729,9 @@ fun PlayerScreen(repo: TdRepo, queue: List<VideoItem>, startIndex: Int, onClose:
                             Modifier.horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            for (s in listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 3f)) {
+                            for (s in SPEED_STOPS) {
                                 TextButton(onClick = { setSpeed(s) }) {
-                                    Text("${s}x", color = if (speed == s) Accent else Color.Unspecified)
+                                    Text("${speedLabel(s)}x", color = if (speed == s) Accent else Color.Unspecified)
                                 }
                             }
                         }

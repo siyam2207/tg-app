@@ -4,29 +4,44 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
+import android.media.AudioManager
 import android.net.Uri
+import android.provider.Settings
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -41,10 +56,16 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -63,6 +84,11 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+private val Accent = Color(0xFF2ECC71)
+private val Scrim = Color(0x99000000)
 
 private class TrackOpt(val label: String, val group: Tracks.Group, val index: Int, val selected: Boolean)
 
@@ -93,12 +119,82 @@ private fun findActivity(ctx: Context): Activity? {
 
 private fun posKey(v: VideoItem) = "pos_${v.chatId}_${v.messageId}"
 
+private fun clockText(ms: Long): String = formatDuration((ms / 1000).toInt()).ifBlank { "0:00" }
+
+/** Round play/pause button, drawn without needing the extended icon set. */
+@Composable
+private fun PlayPauseButton(playing: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .size(72.dp)
+            .clip(CircleShape)
+            .background(Scrim)
+            .border(2.dp, Color.White, CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (playing) {
+            Row(horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                Box(Modifier.width(7.dp).height(26.dp).clip(RoundedCornerShape(2.dp)).background(Color.White))
+                Box(Modifier.width(7.dp).height(26.dp).clip(RoundedCornerShape(2.dp)).background(Color.White))
+            }
+        } else {
+            Icon(Icons.Filled.PlayArrow, "Play", tint = Color.White, modifier = Modifier.size(44.dp))
+        }
+    }
+}
+
+@Composable
+private fun SideSeekButton(label: String, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .background(Scrim)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { Text(label, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold) }
+}
+
+/** The speed meter shown while holding and dragging: 0.1x - 4.0x in ten segments. */
+@Composable
+private fun SpeedPanel(speed: Float) {
+    val filled = (((speed - 0.1f) / 3.9f) * 10f).let { kotlin.math.ceil(it.toDouble()).toInt() }.coerceIn(0, 10)
+    Column(
+        Modifier
+            .background(Color(0xCC303030), RoundedCornerShape(12.dp))
+            .padding(horizontal = 20.dp, vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text("%.1fX".format(speed), color = Accent, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("0.1X", color = Color.White, fontSize = 16.sp)
+            Spacer(Modifier.width(10.dp))
+            Row(Modifier.width(240.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                for (i in 0 until 10) {
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .height(6.dp)
+                            .background(if (i < filled) Accent else Color(0xFF666666), RoundedCornerShape(2.dp)),
+                    )
+                }
+            }
+            Spacer(Modifier.width(10.dp))
+            Text("4.0X", color = Color.White, fontSize = 16.sp)
+        }
+        Spacer(Modifier.height(6.dp))
+        Text("▶▶ %.1fX speed playing".format(speed), color = Color.White, fontWeight = FontWeight.Bold)
+    }
+}
+
 @OptIn(UnstableApi::class)
 @Composable
 fun PlayerScreen(repo: TdRepo, queue: List<VideoItem>, startIndex: Int, onClose: () -> Unit) {
     val ctx = LocalContext.current
     val prefs = remember { ctx.getSharedPreferences("tgapp", 0) }
     val activity = remember(ctx) { findActivity(ctx) }
+    val audio = remember { ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
 
     var index by remember { mutableIntStateOf(startIndex.coerceIn(0, queue.lastIndex)) }
     val item = queue[index]
@@ -126,20 +222,29 @@ fun PlayerScreen(repo: TdRepo, queue: List<VideoItem>, startIndex: Int, onClose:
     var speed by remember { mutableFloatStateOf(1f) }
     var fastHold by remember { mutableStateOf(false) }
     var holdSpeed by remember { mutableFloatStateOf(2f) }
+    var holdDragged by remember { mutableStateOf(false) }
     var showControls by remember { mutableStateOf(true) }
     var playerError by remember { mutableStateOf<String?>(null) }
     var resizeMode by remember { mutableIntStateOf(AspectRatioFrameLayout.RESIZE_MODE_FIT) }
     var landscape by remember { mutableStateOf(true) }
     var dialog by remember { mutableStateOf<Int?>(null) }
     var tracksVersion by remember { mutableIntStateOf(0) }
-    var seekHint by remember { mutableStateOf<String?>(null) }
+    var hudText by remember { mutableStateOf<String?>(null) }
+    var hudProgress by remember { mutableStateOf<Float?>(null) }
+    var hudTick by remember { mutableIntStateOf(0) }
+
+    fun showHud(text: String, progress: Float? = null) {
+        hudText = text
+        hudProgress = progress
+        hudTick++
+    }
 
     BackHandler {
         savePosition(currentItem)
         onClose()
     }
 
-    // ---- window: orientation + immersive ---------------------------------
+    // ---- window: orientation, immersive, brightness reset -------------------
     DisposableEffect(landscape) {
         activity?.requestedOrientation =
             if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
@@ -153,6 +258,11 @@ fun PlayerScreen(repo: TdRepo, queue: List<VideoItem>, startIndex: Int, onClose:
         onDispose {
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             ctrl?.show(WindowInsetsCompat.Type.systemBars())
+            window?.let {
+                val lp = it.attributes
+                lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                it.attributes = lp
+            }
         }
     }
 
@@ -207,22 +317,39 @@ fun PlayerScreen(repo: TdRepo, queue: List<VideoItem>, startIndex: Int, onClose:
         }
     }
 
-    LaunchedEffect(seekHint) {
-        if (seekHint != null) {
-            delay(700)
-            seekHint = null
+    // HUD (brightness / volume / seek hint) fades after a moment
+    LaunchedEffect(hudTick) {
+        if (hudText != null) {
+            delay(900)
+            hudText = null
+            hudProgress = null
         }
     }
 
     fun seekBy(ms: Long) {
         val target = (exo.currentPosition + ms).coerceAtLeast(0L)
         exo.seekTo(if (exo.duration > 0) target.coerceAtMost(exo.duration) else target)
-        seekHint = (if (ms > 0) "+" else "−") + (kotlin.math.abs(ms) / 1000) + "s"
+        showHud((if (ms > 0) "+" else "−") + (abs(ms) / 1000) + "s")
+    }
+
+    fun togglePlay() {
+        if (exo.isPlaying) exo.pause() else exo.play()
     }
 
     fun setSpeed(s: Float) {
         speed = s
         exo.playbackParameters = PlaybackParameters(s)
+    }
+
+    fun currentBrightness(): Float {
+        val w = activity?.window ?: return 0.5f
+        val b = w.attributes.screenBrightness
+        if (b >= 0f) return b
+        return try {
+            Settings.System.getInt(ctx.contentResolver, Settings.System.SCREEN_BRIGHTNESS) / 255f
+        } catch (e: Exception) {
+            0.5f
+        }
     }
 
     // ---- UI -------------------------------------------------------------
@@ -245,34 +372,52 @@ fun PlayerScreen(repo: TdRepo, queue: List<VideoItem>, startIndex: Int, onClose:
                 .fillMaxSize()
                 .padding(
                     top = if (showControls) 56.dp else 0.dp,
-                    bottom = if (showControls) 150.dp else 0.dp,
+                    bottom = if (showControls) 130.dp else 0.dp,
                 )
                 .pointerInput(Unit) {
+                    // taps: single = show/hide controls; double = left -10s, centre play/pause, right +10s
                     detectTapGestures(
                         onTap = { showControls = !showControls },
                         onDoubleTap = { o ->
-                            if (o.x < size.width / 2f) seekBy(-10_000) else seekBy(10_000)
+                            val third = size.width / 3f
+                            when {
+                                o.x < third -> seekBy(-10_000)
+                                o.x > third * 2f -> seekBy(10_000)
+                                else -> togglePlay()
+                            }
                         },
                     )
                 }
                 .pointerInput(Unit) {
-                    // Press-and-hold = 2x; keep holding and drag up/down to speed up or slow down.
+                    val w = size.width.toFloat()
+                    val h = size.height.toFloat()
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
-                        val released = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
-                            waitForUpOrCancellation()
+                        var slop: PointerInputChange? = null
+                        var over = Offset.Zero
+                        var finishedEarly = false
+                        withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                            slop = awaitTouchSlopOrCancellation(down.id) { change, overSlop ->
+                                over = overSlop
+                                change.consume()
+                            }
+                            finishedEarly = true
                         }
-                        if (released == null) {
+
+                        if (!finishedEarly) {
+                            // ---- press and hold: 2x, drag up/down to change speed ----
                             holdSpeed = 2f
+                            holdDragged = false
                             fastHold = true
                             exo.playbackParameters = PlaybackParameters(2f)
-                            val stepPx = 56.dp.toPx()
+                            val unit = 120.dp.toPx()
                             while (true) {
                                 val ev = awaitPointerEvent()
                                 val ch = ev.changes.firstOrNull { it.id == down.id } ?: break
                                 if (!ch.pressed) break
-                                val steps = ((down.position.y - ch.position.y) / stepPx).toInt()
-                                val s = (2f + steps * 0.25f).coerceIn(0.25f, 4f)
+                                val dy = down.position.y - ch.position.y
+                                val s = (((2f + dy / unit) * 10f).roundToInt() / 10f).coerceIn(0.1f, 4.0f)
+                                if (abs(dy) > 12.dp.toPx()) holdDragged = true
                                 if (s != holdSpeed) {
                                     holdSpeed = s
                                     exo.playbackParameters = PlaybackParameters(s)
@@ -280,41 +425,131 @@ fun PlayerScreen(repo: TdRepo, queue: List<VideoItem>, startIndex: Int, onClose:
                                 ch.consume()
                             }
                             fastHold = false
+                            holdDragged = false
                             exo.playbackParameters = PlaybackParameters(speed)
+                        } else if (slop != null) {
+                            val horizontal = abs(over.x) > abs(over.y)
+                            if (horizontal) {
+                                // ---- horizontal drag: scrub ----
+                                val startPos = exo.currentPosition
+                                val dur = exo.duration.coerceAtLeast(0L)
+                                var dx = over.x
+                                fun preview() {
+                                    val delta = (dx / w * 90_000f).toLong()
+                                    val target = (startPos + delta).coerceIn(0L, if (dur > 0) dur else Long.MAX_VALUE)
+                                    val sign = if (delta >= 0) "+" else "−"
+                                    showHud("${clockText(target)} / ${clockText(dur)}  ($sign${abs(delta) / 1000}s)")
+                                }
+                                preview()
+                                drag(down.id) { change ->
+                                    dx += change.positionChange().x
+                                    preview()
+                                    change.consume()
+                                }
+                                val delta = (dx / w * 90_000f).toLong()
+                                val target = (startPos + delta).coerceIn(0L, if (dur > 0) dur else Long.MAX_VALUE)
+                                exo.seekTo(target)
+                            } else if (down.position.x < w / 2f) {
+                                // ---- left side, vertical drag: brightness ----
+                                var b = currentBrightness()
+                                fun apply(delta: Float) {
+                                    b = (b + delta).coerceIn(0.01f, 1f)
+                                    activity?.window?.let {
+                                        val lp = it.attributes
+                                        lp.screenBrightness = b
+                                        it.attributes = lp
+                                    }
+                                    showHud("Brightness ${(b * 100).roundToInt()}%", b)
+                                }
+                                apply(-over.y / (h * 0.8f))
+                                drag(down.id) { change ->
+                                    apply(-change.positionChange().y / (h * 0.8f))
+                                    change.consume()
+                                }
+                            } else {
+                                // ---- right side, vertical drag: volume ----
+                                val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                                var v = audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat()
+                                fun apply(delta: Float) {
+                                    v = (v + delta * max).coerceIn(0f, max.toFloat())
+                                    audio.setStreamVolume(AudioManager.STREAM_MUSIC, v.roundToInt(), 0)
+                                    showHud("Volume ${(v / max * 100).roundToInt()}%", v / max)
+                                }
+                                apply(-over.y / (h * 0.8f))
+                                drag(down.id) { change ->
+                                    apply(-change.positionChange().y / (h * 0.8f))
+                                    change.consume()
+                                }
+                            }
                         }
                     }
                 },
         )
 
+        // speed overlay while holding
         if (fastHold) {
-            Text(
-                "${holdSpeed}x   ▲ faster · ▼ slower",
-                color = Color.White,
-                modifier = Modifier
+            Box(Modifier.align(Alignment.TopCenter).padding(top = 20.dp)) {
+                if (holdDragged) {
+                    SpeedPanel(holdSpeed)
+                } else {
+                    Text(
+                        "▶▶ %.1fX".format(holdSpeed),
+                        color = Accent,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 20.sp,
+                        modifier = Modifier
+                            .background(Color(0xCC303030), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                    )
+                }
+            }
+        }
+
+        // brightness / volume / seek hint
+        hudText?.let { text ->
+            Column(
+                Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 24.dp)
-                    .background(Color(0x99000000))
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-            )
+                    .padding(top = 72.dp)
+                    .background(Color(0xCC303030), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(text, color = Color.White, fontWeight = FontWeight.Bold)
+                hudProgress?.let {
+                    Spacer(Modifier.height(6.dp))
+                    LinearProgressIndicator(
+                        progress = { it },
+                        modifier = Modifier.width(140.dp),
+                        color = Accent,
+                        trackColor = Color(0xFF666666),
+                    )
+                }
+            }
         }
-        seekHint?.let {
-            Text(
-                it,
-                color = Color.White,
-                modifier = Modifier.align(Alignment.Center).background(Color(0x99000000)).padding(12.dp),
-            )
-        }
+
         playerError?.let {
             Text(it, color = Color.Red, modifier = Modifier.align(Alignment.Center).padding(24.dp))
         }
 
         if (showControls) {
+            // centre: -10 | play/pause | +10
+            Row(
+                Modifier.align(Alignment.Center),
+                horizontalArrangement = Arrangement.spacedBy(28.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SideSeekButton("−10") { seekBy(-10_000) }
+                PlayPauseButton(isPlaying) { togglePlay() }
+                SideSeekButton("+10") { seekBy(10_000) }
+            }
+
             // top bar
             Row(
                 Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
-                    .background(Color(0x99000000))
+                    .background(Scrim)
                     .padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -346,19 +581,24 @@ fun PlayerScreen(repo: TdRepo, queue: List<VideoItem>, startIndex: Int, onClose:
                 Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .background(Color(0x99000000))
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                    .background(Scrim)
+                    .padding(horizontal = 12.dp, vertical = 2.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(formatDuration((positionMs / 1000).toInt()).ifBlank { "0:00" }, color = Color.White)
+                    Text(clockText(positionMs.toLong()), color = Color.White, fontSize = 13.sp)
                     Slider(
                         value = positionMs,
                         valueRange = 0f..maxOf(durationMs, 1f),
                         onValueChange = { dragging = true; positionMs = it },
                         onValueChangeFinished = { exo.seekTo(positionMs.toLong()); dragging = false },
+                        colors = SliderDefaults.colors(
+                            thumbColor = Accent,
+                            activeTrackColor = Accent,
+                            inactiveTrackColor = Color(0x55FFFFFF),
+                        ),
                         modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
                     )
-                    Text(formatDuration((durationMs / 1000).toInt()).ifBlank { "0:00" }, color = Color.White)
+                    Text(clockText(durationMs.toLong()), color = Color.White, fontSize = 13.sp)
                 }
                 Row(
                     Modifier.horizontalScroll(rememberScrollState()),
@@ -368,24 +608,14 @@ fun PlayerScreen(repo: TdRepo, queue: List<VideoItem>, startIndex: Int, onClose:
                         onClick = { savePosition(item); if (index > 0) index-- },
                         enabled = index > 0,
                     ) { Text("Prev", color = Color.White) }
-                    TextButton(onClick = { seekBy(-10_000) }) { Text("−10", color = Color.White) }
-                    TextButton(onClick = { if (isPlaying) exo.pause() else exo.play() }) {
-                        Text(if (isPlaying) "Pause" else "Play", color = Color.Yellow)
-                    }
-                    TextButton(onClick = { seekBy(10_000) }) { Text("+10", color = Color.White) }
-                    TextButton(onClick = { seekBy(85_000) }) { Text("Skip 85s", color = Color.White) }
                     TextButton(
                         onClick = { savePosition(item); if (index < queue.lastIndex) index++ },
                         enabled = index < queue.lastIndex,
                     ) { Text("Next", color = Color.White) }
-                }
-                Row(
-                    Modifier.horizontalScroll(rememberScrollState()),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    for (s in listOf(0.75f, 1f, 1.25f, 1.5f, 2f, 3f)) {
+                    TextButton(onClick = { seekBy(85_000) }) { Text("Skip 85s", color = Color.White) }
+                    for (s in listOf(0.75f, 1f, 1.25f, 1.5f, 2f)) {
                         TextButton(onClick = { setSpeed(s) }) {
-                            Text("${s}x", color = if (speed == s) Color.Yellow else Color.White)
+                            Text("${s}x", color = if (speed == s) Accent else Color.White)
                         }
                     }
                     TextButton(onClick = { dialog = C.TRACK_TYPE_AUDIO }) { Text("Audio", color = Color.White) }

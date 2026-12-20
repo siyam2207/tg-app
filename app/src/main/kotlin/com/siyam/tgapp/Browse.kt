@@ -88,7 +88,8 @@ enum class ShowKind(val label: String) {
     AddedLately("Added lately"),
     NotWatched("Not watched yet"),
     Favorites("Favorites"),
-    Categories("Categories"),
+    Categories("Category circles"),
+    Category("Category videos"),
 }
 
 enum class PartStyle(val label: String) {
@@ -276,6 +277,8 @@ fun buildItems(
 
         ShowKind.Categories -> emptyList()
 
+        ShowKind.Category -> series.sortedByDescending { latest(it) }.take(n).map { seriesItem(it) }
+
         ShowKind.Favorites -> series
             .filter { it.first in favs }
             .sortedBy { it.first.lowercase() }.take(n).map { seriesItem(it) }
@@ -429,16 +432,18 @@ private fun BrowseBody(
             confirmButton = { TextButton(onClick = { adding = false }) { Text("Cancel") } },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    for (k in ShowKind.entries) {
+                    val opts: List<Pair<String, BrowsePart>> =
+                        ShowKind.entries.filter { it != ShowKind.Category }.map { it.label to newPart(it) } +
+                            cats.map { "Category: ${it.name}" to newPart(ShowKind.Category).copy(source = it.id) }
+                    for ((label, np) in opts) {
                         Text(
-                            k.label,
+                            label,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
-                                    val p = newPart(k)
-                                    vm.addPart(p)
+                                    vm.addPart(np)
                                     adding = false
-                                    sheetFor = p.id
+                                    sheetFor = np.id
                                 }
                                 .padding(vertical = 14.dp),
                         )
@@ -490,7 +495,7 @@ private fun PartControlBar(
         ) { Text(part.kind.label.take(1), fontWeight = FontWeight.Bold) }
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
-            Text(part.kind.label, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(if (part.kind == ShowKind.Category) "Category" else part.kind.label, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(part.style.label, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         IconButton(onClick = onUp, enabled = canUp) { Icon(Icons.Filled.KeyboardArrowUp, "Move up") }
@@ -553,7 +558,15 @@ private fun PartSheet(
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Shows", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                DropdownField(part.kind.label, ShowKind.entries.map { it.label to it }) { onChange(part.copy(kind = it)) }
+                val showsOptions = ShowKind.entries.filter { it != ShowKind.Category }.map { it.label to it.name } +
+                    cats.map { "Category: ${it.name}" to "cat:${it.id}" }
+                val showsLabel = if (part.kind == ShowKind.Category) {
+                    "Category: " + (cats.firstOrNull { it.id == part.source }?.name ?: "pick in Source")
+                } else part.kind.label
+                DropdownField(showsLabel, showsOptions) { v ->
+                    if (v.startsWith("cat:")) onChange(part.copy(kind = ShowKind.Category, source = v.removePrefix("cat:")))
+                    else onChange(part.copy(kind = ShowKind.valueOf(v), source = if (part.kind == ShowKind.Category) "strip" else part.source))
+                }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Source", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
@@ -640,7 +653,7 @@ private fun PartContent(
     onPlay: (List<VideoItem>, Int) -> Unit,
 ) {
     val click: (BrowseItem) -> Unit = { it.play?.let { (list, idx) -> onPlay(list, idx) } ?: onOpen(it.series) }
-    val label = part.title.ifBlank { part.kind.label }
+    val label = part.title.ifBlank { if (part.kind == ShowKind.Category) sourceName else part.kind.label }
 
     Column(Modifier.padding(horizontal = 16.dp)) {
         Text(

@@ -709,14 +709,6 @@ fun PlayerScreen(repo: TdRepo, queue: List<VideoItem>, startIndex: Int, onClose:
                             activeTrackColor = Accent,
                             inactiveTrackColor = Color(0x55FFFFFF),
                         ),
-                        thumb = {
-                            Box(
-                                Modifier
-                                    .size(if (dragging) 22.dp else 16.dp)
-                                    .clip(CircleShape)
-                                    .background(Accent),
-                            )
-                        },
                         modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
                     )
                     Text(

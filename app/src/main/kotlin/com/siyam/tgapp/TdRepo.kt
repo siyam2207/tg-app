@@ -157,6 +157,8 @@ class TdRepo(private val ctx: Context) {
 
     private val thumbCache = java.util.concurrent.ConcurrentHashMap<Int, String>()
 
+    fun cachedThumb(fileId: Int): String? = thumbCache[fileId]
+
     suspend fun thumbPath(fileId: Int): String? {
         thumbCache[fileId]?.let { return it }
         return try {

@@ -5,7 +5,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 class AppVm(app: Application) : AndroidViewModel(app) {
@@ -170,9 +172,47 @@ class AppVm(app: Application) : AndroidViewModel(app) {
         refreshLibrary()
     }
 
+    private var refreshed = false
+
+    /** Refreshes the library once per app start (the cached copy shows instantly meanwhile). */
+    fun ensureFresh() {
+        if (refreshed) return
+        refreshed = true
+        refreshLibrary()
+    }
+
+    private val cacheFile get() = File(getApplication<Application>().filesDir, "library.json")
+
+    init {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val f = cacheFile
+                val chat = _mainChat.value
+                if (chat != 0L && f.exists() && _library.value.isEmpty()) {
+                    val grouped = groupBySeries(decodeVideos(chat, f.readText()))
+                    if (_library.value.isEmpty()) _library.value = grouped
+                }
+            } catch (e: Exception) {
+                // a bad cache is simply ignored
+            }
+        }
+    }
+
     fun refreshLibrary() {
         val id = _mainChat.value
         if (id == 0L) return
-        run { _library.value = groupBySeries(repo.loadVideos(id)) }
+        refreshed = true
+        run {
+            val videos = repo.loadVideos(id)
+            val grouped = withContext(Dispatchers.Default) { groupBySeries(videos) }
+            _library.value = grouped
+            withContext(Dispatchers.IO) {
+                try {
+                    cacheFile.writeText(encodeVideos(id, videos))
+                } catch (e: Exception) {
+                    // cache is best effort
+                }
+            }
+        }
     }
 }

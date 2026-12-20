@@ -18,6 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -35,13 +36,16 @@ import java.io.File
 /** Loads a Telegram thumbnail through TDLib and shows it; a flat placeholder while loading/absent. */
 @Composable
 fun TdImage(repo: TdRepo, fileId: Int, modifier: Modifier = Modifier) {
-    val path by produceState<String?>(initialValue = null, fileId) {
-        value = if (fileId == 0) null else repo.thumbPath(fileId)
+    val path by produceState<String?>(initialValue = repo.cachedThumb(fileId), fileId) {
+        if (value == null) value = if (fileId == 0) null else repo.thumbPath(fileId)
     }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     Box(modifier.background(MaterialTheme.colorScheme.surfaceVariant)) {
         path?.let {
             AsyncImage(
-                model = File(it),
+                model = remember(it) {
+                    coil.request.ImageRequest.Builder(ctx).data(File(it)).memoryCacheKey(it).crossfade(false).build()
+                },
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),

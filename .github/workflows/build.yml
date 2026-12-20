@@ -22,14 +22,19 @@ jobs:
         with:
           gradle-version: 8.14.3
 
-      - name: Build debug APK
-        run: gradle :app:assembleDebug --no-daemon --stacktrace
+      - name: Build release APK (optimized) and debug APK (fallback)
+        run: gradle :app:assembleRelease :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Name the files
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/tg-app.apk
+          cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/tg-app-debug-slow.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: tg-app-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: tg-app
+          path: app/build/outputs/apk/release/tg-app.apk
 
       - name: Publish rolling "latest" release
         uses: softprops/action-gh-release@v2
@@ -37,4 +42,6 @@ jobs:
           tag_name: latest
           name: Latest build
           prerelease: true
-          files: app/build/outputs/apk/debug/app-debug.apk
+          files: |
+            app/build/outputs/apk/release/tg-app.apk
+            app/build/outputs/apk/debug/tg-app-debug-slow.apk

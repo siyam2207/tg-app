@@ -72,7 +72,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.produceState
 import coil.compose.AsyncImage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 
@@ -98,8 +101,15 @@ fun LibraryScreen(vm: AppVm, onOpen: (String) -> Unit, goSettings: () -> Unit) {
     var adding by remember { mutableStateOf(false) }
     var showDisplay by remember { mutableStateOf(false) }
 
+    val catCounts by produceState(emptyMap<String, Int>(), lib, cats) {
+        value = withContext(Dispatchers.Default) {
+            val all = lib.values.flatten()
+            cats.associate { c -> c.id to all.count { c.matches(it) } }
+        }
+    }
+
     LaunchedEffect(chat) {
-        if (chat != 0L && lib.isEmpty()) vm.refreshLibrary()
+        if (chat != 0L) vm.ensureFresh()
     }
 
     val q = query
@@ -154,11 +164,8 @@ fun LibraryScreen(vm: AppVm, onOpen: (String) -> Unit, goSettings: () -> Unit) {
         if (layout.showCategories) {
             val size = circleSize(layout.catSize)
             val shape: Shape = if (layout.catShape == 1) RoundedCornerShape(size / 4) else CircleShape
-            val visibleCats = if (layout.hideEmptyCats) {
-                cats.filter { c -> lib.values.any { eps -> eps.any { c.matches(it) } } }
-            } else {
-                cats
-            }
+            val counts = catCounts
+            val visibleCats = if (layout.hideEmptyCats) cats.filter { (counts[it.id] ?: 0) > 0 } else cats
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -173,7 +180,7 @@ fun LibraryScreen(vm: AppVm, onOpen: (String) -> Unit, goSettings: () -> Unit) {
                 }
                 items(visibleCats, key = { it.id }) { c ->
                     val label = if (layout.showCatCount) {
-                        "${c.name} (${lib.values.sumOf { eps -> eps.count { c.matches(it) } }})"
+                        "${c.name} (${counts[c.id] ?: 0})"
                     } else {
                         c.name
                     }
@@ -189,13 +196,17 @@ fun LibraryScreen(vm: AppVm, onOpen: (String) -> Unit, goSettings: () -> Unit) {
 
         // ---- series ------------------------------------------------------------
         val cat = cats.firstOrNull { it.id == selectedCat }
-        val shown = sortSeries(
-            lib.entries.mapNotNull { (name, eps) ->
-                val e = if (cat == null) eps else eps.filter { cat.matches(it) }
-                if (e.isEmpty() || !(q.isNullOrBlank() || name.contains(q, ignoreCase = true))) null else name to e
-            },
-            layout.sort,
-        )
+        val shown by produceState(emptyList<Pair<String, List<VideoItem>>>(), lib, cat, q, layout.sort) {
+            value = withContext(Dispatchers.Default) {
+                sortSeries(
+                    lib.entries.mapNotNull { (name, eps) ->
+                        val e = if (cat == null) eps else eps.filter { cat.matches(it) }
+                        if (e.isEmpty() || !(q.isNullOrBlank() || name.contains(q, ignoreCase = true))) null else name to e
+                    },
+                    layout.sort,
+                )
+            }
+        }
 
         if (shown.isEmpty() && !busy) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

@@ -57,6 +57,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -389,8 +392,14 @@ private fun BrowseBody(
     var hideEmpty by remember { mutableStateOf(vm.prefs.getBoolean("browse_hide_empty", true)) }
     var gap by remember { mutableStateOf(vm.prefs.getInt("browse_gap", 14)) }
 
+    val computed by produceState<Map<String, List<BrowseItem>>?>(null, parts, lib, cats, stripCat, favs) {
+        value = withContext(Dispatchers.Default) {
+            parts.associate { it.id to buildItems(it, lib, cats, stripCat, favs, vm.prefs) }
+        }
+    }
+
     LaunchedEffect(chat) {
-        if (chat != 0L && lib.isEmpty()) vm.refreshLibrary()
+        if (chat != 0L) vm.ensureFresh()
     }
     BackHandler(enabled = editing) { editing = false }
 
@@ -452,9 +461,9 @@ private fun BrowseBody(
                 }
             }
 
-            itemsIndexed(parts, key = { _, p -> p.id }) { index, part ->
-                val items = remember(part, lib, cats, stripCat, favs) { buildItems(part, lib, cats, stripCat, favs, vm.prefs) }
-                if (editing || (part.visible && (!hideEmpty || items.isNotEmpty() || (part.kind == ShowKind.Categories && cats.isNotEmpty())))) {
+            itemsIndexed(parts, key = { _, p -> p.id }, contentType = { _, _ -> "part" }) { index, part ->
+                val items = computed?.get(part.id) ?: emptyList()
+                if (computed != null && (editing || (part.visible && (!hideEmpty || items.isNotEmpty() || (part.kind == ShowKind.Categories && cats.isNotEmpty()))))) {
                     val sourceName = when (part.source) {
                         "strip" -> cats.firstOrNull { it.id == stripCat }?.name ?: chatTitle
                         "all" -> chatTitle

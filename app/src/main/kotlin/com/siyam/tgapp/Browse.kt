@@ -88,10 +88,12 @@ enum class ShowKind(val label: String) {
     AddedLately("Added lately"),
     NotWatched("Not watched yet"),
     Favorites("Favorites"),
+    Categories("Categories"),
 }
 
 enum class PartStyle(val label: String) {
     Spotlight("Spotlight"),
+    Showcase("Showcase (thumbnail)"),
     Chart("Chart"),
     List("List"),
     Row("Row"),
@@ -112,6 +114,8 @@ data class BrowsePart(
     val visible: Boolean = true,
     /** Only used by [ShowKind.SearchWord]. */
     val word: String = "",
+    /** Use wide (16:9) posters instead of tall ones. */
+    val wide: Boolean = false,
 )
 
 fun newPart(kind: ShowKind, style: PartStyle = PartStyle.Row) = BrowsePart(UUID.randomUUID().toString(), kind, style = style)
@@ -131,7 +135,7 @@ fun encodeParts(list: List<BrowsePart>): String {
             JSONObject()
                 .put("id", p.id).put("kind", p.kind.name).put("source", p.source).put("style", p.style.name)
                 .put("title", p.title).put("count", p.count).put("underline", p.underline)
-                .put("sourceNames", p.sourceNames).put("visible", p.visible).put("word", p.word),
+                .put("sourceNames", p.sourceNames).put("visible", p.visible).put("word", p.word).put("wide", p.wide),
         )
     }
     return arr.toString()
@@ -155,6 +159,7 @@ fun decodeParts(s: String?): List<BrowsePart> {
                 sourceNames = o.optBoolean("sourceNames", true),
                 visible = o.optBoolean("visible", true),
                 word = o.optString("word", ""),
+                wide = o.optBoolean("wide", false),
             )
         }
     } catch (e: Exception) {
@@ -269,6 +274,8 @@ fun buildItems(
             .filter { (plays[it.first] ?: 0) == 0 }
             .sortedByDescending { latest(it) }.take(n).map { seriesItem(it) }
 
+        ShowKind.Categories -> emptyList()
+
         ShowKind.Favorites -> series
             .filter { it.first in favs }
             .sortedBy { it.first.lowercase() }.take(n).map { seriesItem(it) }
@@ -373,7 +380,7 @@ private fun BrowseBody(
 
             itemsIndexed(parts, key = { _, p -> p.id }) { index, part ->
                 val items = remember(part, lib, cats, stripCat, favs) { buildItems(part, lib, cats, stripCat, favs, vm.prefs) }
-                if (editing || (part.visible && items.isNotEmpty())) {
+                if (editing || (part.visible && (items.isNotEmpty() || (part.kind == ShowKind.Categories && cats.isNotEmpty())))) {
                     val sourceName = when (part.source) {
                         "strip" -> cats.firstOrNull { it.id == stripCat }?.name ?: chatTitle
                         "all" -> chatTitle
@@ -393,7 +400,7 @@ private fun BrowseBody(
                             )
                         }
                         Column(Modifier.alpha(if (part.visible) 1f else 0.4f)) {
-                            PartContent(part, items, sourceName, onOpen, onPlay)
+                            PartContent(part, items, sourceName, cats, layout, stripCat, { stripCat = it }, onOpen, onPlay)
                         }
                     }
                 }
@@ -589,6 +596,10 @@ private fun PartSheet(
                 )
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Wide posters", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                Switch(part.wide, { onChange(part.copy(wide = it)) })
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Line under the title", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                 Switch(part.underline, { onChange(part.copy(underline = it)) })
             }
@@ -621,6 +632,10 @@ private fun PartContent(
     part: BrowsePart,
     items: List<BrowseItem>,
     sourceName: String,
+    cats: List<Category>,
+    layout: LibraryLayout,
+    stripCat: String?,
+    onPickCat: (String?) -> Unit,
     onOpen: (String) -> Unit,
     onPlay: (List<VideoItem>, Int) -> Unit,
 ) {
@@ -645,6 +660,22 @@ private fun PartContent(
         Spacer(Modifier.height(10.dp))
     }
 
+    if (part.kind == ShowKind.Categories) {
+        val size = circleSize(layout.catSize)
+        val shape = if (layout.catShape == 1) RoundedCornerShape(size / 4) else CircleShape
+        val shown = if (part.source == "strip" || part.source == "all") cats else cats.filter { it.id == part.source }
+        if (shown.isEmpty()) {
+            Text("Nothing here yet", color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+        } else {
+            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                items(shown.take(part.count), key = { it.id }) { c ->
+                    CategoryCircle(c.name, c.photo, size, shape, true, stripCat == c.id, { onPickCat(if (stripCat == c.id) null else c.id) }, null)
+                }
+            }
+        }
+        return
+    }
+
     if (items.isEmpty()) {
         Text(
             "Nothing here yet",
@@ -655,11 +686,18 @@ private fun PartContent(
     }
 
     when (part.style) {
+        PartStyle.Showcase -> LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            itemsIndexed(items, key = { _, it -> it.key }) { i, it -> ShowcaseCard(i + 1, it) { click(it) } }
+        }
+
         PartStyle.Spotlight -> LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            itemsIndexed(items, key = { _, it -> it.key }) { i, it -> SpotlightCard(i + 1, part.kind.label, it) { click(it) } }
+            itemsIndexed(items, key = { _, it -> it.key }) { i, it -> SpotlightCard(i + 1, part.kind.label, it, part.wide) { click(it) } }
         }
 
         PartStyle.Chart -> Column {
@@ -675,7 +713,7 @@ private fun PartContent(
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.width(60.dp),
                     )
-                    CoverImage(it, modifier = Modifier.width(52.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)))
+                    CoverImage(it, modifier = Modifier.width(if (part.wide) 96.dp else 52.dp).aspectRatio(if (part.wide) 16f / 9f else 2f / 3f).clip(RoundedCornerShape(10.dp)))
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
                         Text(it.title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -693,7 +731,7 @@ private fun PartContent(
                 ) {
                     CoverImage(
                         it,
-                        modifier = Modifier.width(if (it.wide) 110.dp else 56.dp).aspectRatio(if (it.wide) 16f / 9f else 2f / 3f)
+                        modifier = Modifier.width(if (it.wide || part.wide) 110.dp else 56.dp).aspectRatio(if (it.wide || part.wide) 16f / 9f else 2f / 3f)
                             .clip(RoundedCornerShape(8.dp)),
                     )
                     Spacer(Modifier.width(14.dp))
@@ -714,14 +752,14 @@ private fun PartContent(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             items(items, key = { it.key }) { it ->
-                ItemCard(it, Modifier.width(if (it.wide) 176.dp else 116.dp)) { click(it) }
+                ItemCard(it, it.wide || part.wide, Modifier.width(if (it.wide || part.wide) 176.dp else 116.dp)) { click(it) }
             }
         }
 
         PartStyle.Grid -> Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             for (chunk in items.chunked(3)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    for (it in chunk) Box(Modifier.weight(1f)) { ItemCard(it, Modifier.fillMaxWidth()) { click(it) } }
+                    for (it in chunk) Box(Modifier.weight(1f)) { ItemCard(it, it.wide || part.wide, Modifier.fillMaxWidth()) { click(it) } }
                     repeat(3 - chunk.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
@@ -744,11 +782,11 @@ private fun CoverImage(item: BrowseItem, modifier: Modifier) {
 }
 
 @Composable
-private fun ItemCard(item: BrowseItem, modifier: Modifier, onClick: () -> Unit) {
+private fun ItemCard(item: BrowseItem, wide: Boolean, modifier: Modifier, onClick: () -> Unit) {
     Column(modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick)) {
         CoverImage(
             item,
-            modifier = Modifier.fillMaxWidth().aspectRatio(if (item.wide) 16f / 9f else 2f / 3f).clip(RoundedCornerShape(10.dp)),
+            modifier = Modifier.fillMaxWidth().aspectRatio(if (wide) 16f / 9f else 2f / 3f).clip(RoundedCornerShape(10.dp)),
         )
         Text(
             item.title,
@@ -758,7 +796,7 @@ private fun ItemCard(item: BrowseItem, modifier: Modifier, onClick: () -> Unit) 
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(top = 4.dp, start = 2.dp, end = 2.dp),
         )
-        if (item.wide) {
+        if (item.wide || wide) {
             Text(
                 item.subtitle,
                 fontSize = 11.sp,
@@ -772,10 +810,10 @@ private fun ItemCard(item: BrowseItem, modifier: Modifier, onClick: () -> Unit) 
 }
 
 @Composable
-private fun SpotlightCard(rank: Int, kindLabel: String, item: BrowseItem, onClick: () -> Unit) {
+private fun SpotlightCard(rank: Int, kindLabel: String, item: BrowseItem, wide: Boolean, onClick: () -> Unit) {
     Row(
         Modifier
-            .width(340.dp)
+            .width(if (wide) 400.dp else 340.dp)
             .height(190.dp)
             .clip(RoundedCornerShape(26.dp))
             .background(Color(0xFF15161B))
@@ -804,10 +842,37 @@ private fun SpotlightCard(rank: Int, kindLabel: String, item: BrowseItem, onClic
         Box(
             Modifier
                 .padding(14.dp)
-                .width(104.dp)
+                .width(if (wide) 160.dp else 104.dp)
                 .fillMaxHeight()
                 .graphicsLayer { rotationZ = 4f }
                 .clip(RoundedCornerShape(16.dp)),
         ) { CoverImage(item, Modifier.fillMaxSize()) }
+    }
+}
+
+@Composable
+private fun ShowcaseCard(rank: Int, item: BrowseItem, onClick: () -> Unit) {
+    Box(
+        Modifier
+            .width(320.dp)
+            .aspectRatio(16f / 9f)
+            .clip(RoundedCornerShape(24.dp))
+            .background(Color(0xFF15161B))
+            .clickable(onClick = onClick),
+    ) {
+        CoverImage(item, Modifier.fillMaxSize())
+        Box(
+            Modifier.fillMaxSize().background(
+                androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000))),
+            ),
+        )
+        Box(
+            Modifier.padding(12.dp).size(32.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.primaryContainer),
+            contentAlignment = Alignment.Center,
+        ) { Text("$rank", fontWeight = FontWeight.Bold) }
+        Column(Modifier.align(Alignment.BottomStart).padding(16.dp)) {
+            Text(item.title, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(item.subtitle, fontSize = 12.sp, color = Color(0xFFDDDDDD), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }

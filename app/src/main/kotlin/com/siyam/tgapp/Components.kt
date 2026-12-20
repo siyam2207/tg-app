@@ -52,11 +52,18 @@ fun TdImage(repo: TdRepo, fileId: Int, modifier: Modifier = Modifier) {
 fun seriesCover(eps: List<VideoItem>): Int = eps.firstOrNull { it.thumbFileId != 0 }?.thumbFileId ?: 0
 
 @Composable
-fun SeriesCard(repo: TdRepo, name: String, eps: List<VideoItem>, onClick: () -> Unit) {
+fun SeriesCard(
+    repo: TdRepo,
+    name: String,
+    eps: List<VideoItem>,
+    aspect: Float = 2f / 3f,
+    showBadge: Boolean = true,
+    onClick: () -> Unit,
+) {
     Box(
         Modifier
             .fillMaxWidth()
-            .aspectRatio(2f / 3f)
+            .aspectRatio(aspect)
             .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick),
     ) {
@@ -77,7 +84,7 @@ fun SeriesCard(repo: TdRepo, name: String, eps: List<VideoItem>, onClick: () -> 
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        Text(
+        if (showBadge) Text(
             "${eps.size}",
             color = MaterialTheme.colorScheme.onPrimary,
             fontSize = 12.sp,
@@ -110,6 +117,26 @@ fun EpisodeRow(repo: TdRepo, ep: VideoItem, onClick: () -> Unit) {
             ).joinToString("  ·  ")
             if (meta.isNotBlank()) {
                 Text(meta, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+fun SeriesListRow(repo: TdRepo, name: String, eps: List<VideoItem>, showBadge: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TdImage(repo, seriesCover(eps), Modifier.width(60.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(8.dp)))
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(name, fontSize = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (showBadge) {
+                Text("${eps.size} videos", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }

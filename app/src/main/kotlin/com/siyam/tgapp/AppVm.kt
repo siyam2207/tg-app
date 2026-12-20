@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import java.io.File
 
 class AppVm(app: Application) : AndroidViewModel(app) {
 
@@ -39,6 +40,44 @@ class AppVm(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearCache() = run { repo.clearCache() }
+
+    private val _categories = MutableStateFlow(decodeCategories(prefs.getString("categories", null)))
+    val categories: StateFlow<List<Category>> = _categories
+
+    private fun persistCategories() {
+        prefs.edit().putString("categories", encodeCategories(_categories.value)).apply()
+    }
+
+    fun saveCategory(c: Category) {
+        val old = _categories.value.firstOrNull { it.id == c.id }
+        if (old?.photo != null && old.photo != c.photo) File(old.photo).delete()
+        _categories.value = if (old == null) _categories.value + c else _categories.value.map { if (it.id == c.id) c else it }
+        persistCategories()
+    }
+
+    fun deleteCategory(id: String) {
+        _categories.value.firstOrNull { it.id == id }?.photo?.let { File(it).delete() }
+        _categories.value = _categories.value.filter { it.id != id }
+        persistCategories()
+    }
+
+    /** Copies a picked image into private storage so it stays available after the picker permission ends. */
+    fun copyPhoto(uri: android.net.Uri): String? = try {
+        val app = getApplication<Application>()
+        val f = File(app.filesDir, "cat_${System.currentTimeMillis()}.img")
+        app.contentResolver.openInputStream(uri)?.use { input -> f.outputStream().use { out -> input.copyTo(out) } }
+        f.absolutePath
+    } catch (e: Exception) {
+        null
+    }
+
+    private val _layout = MutableStateFlow(loadLayout(prefs))
+    val layout: StateFlow<LibraryLayout> = _layout
+
+    fun setLayout(l: LibraryLayout) {
+        _layout.value = l
+        saveLayout(prefs, l)
+    }
 
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy

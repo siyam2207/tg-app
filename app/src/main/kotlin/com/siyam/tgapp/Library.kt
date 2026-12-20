@@ -10,6 +10,8 @@ data class VideoItem(
     val episode: Int?,
     val durationSec: Int,
     val thumbFileId: Int = 0,
+    /** Caption + file name, used to match categories. */
+    val searchText: String = "",
 )
 
 private val EPISODE_RE = Regex(

@@ -150,7 +150,7 @@ class TdRepo(private val ctx: Context) {
         val label = caption.lineSequence().firstOrNull { it.isNotBlank() }?.trim()
             ?: fileName.substringBeforeLast('.').ifBlank { "Video ${m.id}" }
         val (series, episode) = parseSeries(label)
-        return VideoItem(chatId, m.id, file.id, size, label, series, episode, duration, thumb)
+        return VideoItem(chatId, m.id, file.id, size, label, series, episode, duration, thumb, "$caption $fileName")
     }
 
     // ---- thumbnails ------------------------------------------------------

@@ -197,7 +197,7 @@ private fun SpeedPanel(speed: Float) {
     }
 }
 
-@OptIn(UnstableApi::class)
+@OptIn(UnstableApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun PlayerScreen(repo: TdRepo, queue: List<VideoItem>, startIndex: Int, onClose: () -> Unit) {
     val ctx = LocalContext.current

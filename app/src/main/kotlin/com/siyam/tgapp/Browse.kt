@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -92,6 +93,16 @@ enum class ShowKind(val label: String) {
     Category("Category videos"),
 }
 
+enum class PartSort(val label: String) {
+    Default("Default order"),
+    Newest("Newest first"),
+    Oldest("Oldest first"),
+    AZ("A to Z"),
+    ZA("Z to A"),
+    Biggest("Most videos"),
+    Random("Random"),
+}
+
 enum class PartStyle(val label: String) {
     Spotlight("Spotlight"),
     Showcase("Showcase (thumbnail)"),
@@ -117,6 +128,22 @@ data class BrowsePart(
     val word: String = "",
     /** Use wide (16:9) posters instead of tall ones. */
     val wide: Boolean = false,
+    val sort: PartSort = PartSort.Default,
+    /** 0 small, 1 medium, 2 large. */
+    val size: Int = 1,
+    /** Columns for the Grid style (2 to 4). */
+    val columns: Int = 3,
+    /** Corner radius of covers in dp. */
+    val radius: Int = 10,
+    val showTitles: Boolean = true,
+    /** Video count / duration chip on covers. */
+    val badge: Boolean = true,
+    /** 0 small, 1 medium, 2 large heading. */
+    val titleSize: Int = 1,
+    /** Line under the title runs the full width. */
+    val lineFull: Boolean = false,
+    /** Cards sit on a tinted panel. */
+    val cardBg: Boolean = false,
 )
 
 fun newPart(kind: ShowKind, style: PartStyle = PartStyle.Row) = BrowsePart(UUID.randomUUID().toString(), kind, style = style)
@@ -136,7 +163,10 @@ fun encodeParts(list: List<BrowsePart>): String {
             JSONObject()
                 .put("id", p.id).put("kind", p.kind.name).put("source", p.source).put("style", p.style.name)
                 .put("title", p.title).put("count", p.count).put("underline", p.underline)
-                .put("sourceNames", p.sourceNames).put("visible", p.visible).put("word", p.word).put("wide", p.wide),
+                .put("sourceNames", p.sourceNames).put("visible", p.visible).put("word", p.word).put("wide", p.wide)
+                .put("sort", p.sort.name).put("size", p.size).put("columns", p.columns).put("radius", p.radius)
+                .put("showTitles", p.showTitles).put("badge", p.badge).put("titleSize", p.titleSize)
+                .put("lineFull", p.lineFull).put("cardBg", p.cardBg),
         )
     }
     return arr.toString()
@@ -161,6 +191,15 @@ fun decodeParts(s: String?): List<BrowsePart> {
                 visible = o.optBoolean("visible", true),
                 word = o.optString("word", ""),
                 wide = o.optBoolean("wide", false),
+                sort = runCatching { PartSort.valueOf(o.getString("sort")) }.getOrDefault(PartSort.Default),
+                size = o.optInt("size", 1),
+                columns = o.optInt("columns", 3),
+                radius = o.optInt("radius", 10),
+                showTitles = o.optBoolean("showTitles", true),
+                badge = o.optBoolean("badge", true),
+                titleSize = o.optInt("titleSize", 1),
+                lineFull = o.optBoolean("lineFull", false),
+                cardBg = o.optBoolean("cardBg", false),
             )
         }
     } catch (e: Exception) {
@@ -178,6 +217,9 @@ class BrowseItem(
     val series: String,
     val play: Pair<List<VideoItem>, Int>?,
     val wide: Boolean,
+    val stamp: Long = 0,
+    val count: Int = 0,
+    val badge: String = "",
 )
 
 // ======================================================================================
@@ -185,6 +227,28 @@ class BrowseItem(
 // ======================================================================================
 
 fun buildItems(
+    part: BrowsePart,
+    lib: Map<String, List<VideoItem>>,
+    cats: List<Category>,
+    stripCat: String?,
+    favs: Set<String>,
+    prefs: SharedPreferences,
+): List<BrowseItem> {
+    if (part.sort == PartSort.Default) return buildItemsRaw(part, lib, cats, stripCat, favs, prefs)
+    val all = buildItemsRaw(part.copy(count = 500), lib, cats, stripCat, favs, prefs)
+    val sorted = when (part.sort) {
+        PartSort.Newest -> all.sortedByDescending { it.stamp }
+        PartSort.Oldest -> all.sortedBy { it.stamp }
+        PartSort.AZ -> all.sortedBy { it.title.lowercase() }
+        PartSort.ZA -> all.sortedByDescending { it.title.lowercase() }
+        PartSort.Biggest -> all.sortedByDescending { it.count }
+        PartSort.Random -> all.shuffled(Random(System.currentTimeMillis() / 3_600_000L))
+        PartSort.Default -> all
+    }
+    return sorted.take(part.count.coerceAtLeast(1))
+}
+
+private fun buildItemsRaw(
     part: BrowsePart,
     lib: Map<String, List<VideoItem>>,
     cats: List<Category>,
@@ -210,6 +274,7 @@ fun buildItems(
     fun seriesItem(p: Pair<String, List<VideoItem>>) = BrowseItem(
         key = p.first, title = p.first, subtitle = "${p.second.size} videos",
         cover = seriesCover(p.second), progress = 0f, series = p.first, play = null, wide = false,
+        stamp = p.second.maxOf { it.messageId }, count = p.second.size, badge = "${p.second.size}",
     )
 
     fun episodeItem(v: VideoItem, progress: Float): BrowseItem? {
@@ -220,6 +285,7 @@ fun buildItems(
             key = "ep_${v.messageId}", title = v.title, subtitle = v.series,
             cover = if (v.thumbFileId != 0) v.thumbFileId else seriesCover(eps),
             progress = progress, series = v.series, play = eps to idx, wide = true,
+            stamp = v.messageId, count = 1, badge = if (v.durationSec > 0) formatDuration(v.durationSec) else "",
         )
     }
 
@@ -318,6 +384,10 @@ private fun BrowseBody(
     var sheetFor by remember { mutableStateOf<String?>(null) }
     var adding by remember { mutableStateOf(false) }
     var moreMenu by remember { mutableStateOf(false) }
+    var pageDialog by remember { mutableStateOf(false) }
+    var showStrip by remember { mutableStateOf(vm.prefs.getBoolean("browse_strip", true)) }
+    var hideEmpty by remember { mutableStateOf(vm.prefs.getBoolean("browse_hide_empty", true)) }
+    var gap by remember { mutableStateOf(vm.prefs.getInt("browse_gap", 14)) }
 
     LaunchedEffect(chat) {
         if (chat != 0L && lib.isEmpty()) vm.refreshLibrary()
@@ -333,6 +403,7 @@ private fun BrowseBody(
                     Box {
                         IconButton(onClick = { moreMenu = true }) { Icon(Icons.Filled.MoreVert, "More") }
                         DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }) {
+                            DropdownMenuItem(text = { Text("Page settings") }, onClick = { pageDialog = true; moreMenu = false })
                             DropdownMenuItem(text = { Text("Reset to default") }, onClick = { vm.resetParts(); moreMenu = false })
                         }
                     }
@@ -360,7 +431,7 @@ private fun BrowseBody(
 
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
             // the strip: pick a category once, parts set to "strip" follow it
-            if (cats.isNotEmpty()) {
+            if (cats.isNotEmpty() && showStrip) {
                 item {
                     val size = circleSize(layout.catSize)
                     val shape = if (layout.catShape == 1) RoundedCornerShape(size / 4) else CircleShape
@@ -383,13 +454,13 @@ private fun BrowseBody(
 
             itemsIndexed(parts, key = { _, p -> p.id }) { index, part ->
                 val items = remember(part, lib, cats, stripCat, favs) { buildItems(part, lib, cats, stripCat, favs, vm.prefs) }
-                if (editing || (part.visible && (items.isNotEmpty() || (part.kind == ShowKind.Categories && cats.isNotEmpty())))) {
+                if (editing || (part.visible && (!hideEmpty || items.isNotEmpty() || (part.kind == ShowKind.Categories && cats.isNotEmpty())))) {
                     val sourceName = when (part.source) {
                         "strip" -> cats.firstOrNull { it.id == stripCat }?.name ?: chatTitle
                         "all" -> chatTitle
                         else -> cats.firstOrNull { it.id == part.source }?.name ?: "Missing category"
                     }
-                    Column(Modifier.padding(bottom = 14.dp)) {
+                    Column(Modifier.padding(bottom = gap.dp)) {
                         if (editing) {
                             PartControlBar(
                                 part = part,
@@ -423,6 +494,32 @@ private fun BrowseBody(
                 }
             }
         }
+    }
+
+    if (pageDialog) {
+        AlertDialog(
+            onDismissRequest = { pageDialog = false },
+            title = { Text("Page settings") },
+            confirmButton = { TextButton(onClick = { pageDialog = false }) { Text("Done") } },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Category strip on top", Modifier.weight(1f))
+                        Switch(showStrip, { showStrip = it; vm.prefs.edit().putBoolean("browse_strip", it).apply() })
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Hide parts with nothing in them", Modifier.weight(1f))
+                        Switch(hideEmpty, { hideEmpty = it; vm.prefs.edit().putBoolean("browse_hide_empty", it).apply() })
+                    }
+                    Text("Space between parts: $gap")
+                    Slider(
+                        value = gap.toFloat(),
+                        onValueChange = { gap = it.toInt(); vm.prefs.edit().putInt("browse_gap", gap).apply() },
+                        valueRange = 0f..40f,
+                    )
+                }
+            },
+        )
     }
 
     if (adding) {
@@ -459,6 +556,7 @@ private fun BrowseBody(
             cats = cats,
             onChange = { vm.updatePart(it) },
             onRemove = { vm.removePart(part.id); sheetFor = null },
+            onDuplicate = { val d = part.copy(id = UUID.randomUUID().toString()); vm.addPart(d); sheetFor = d.id },
             onClose = { sheetFor = null },
         )
     }
@@ -539,6 +637,7 @@ private fun PartSheet(
     cats: List<Category>,
     onChange: (BrowsePart) -> Unit,
     onRemove: () -> Unit,
+    onDuplicate: () -> Unit,
     onClose: () -> Unit,
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -609,6 +708,42 @@ private fun PartSheet(
                 )
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Sort", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                DropdownField(part.sort.label, PartSort.entries.map { it.label to it }) { onChange(part.copy(sort = it)) }
+            }
+            ChipRow("Card size", listOf("Small", "Medium", "Large"), part.size) { onChange(part.copy(size = it)) }
+            ChipRow("Heading size", listOf("Small", "Medium", "Large"), part.titleSize) { onChange(part.copy(titleSize = it)) }
+            if (part.style == PartStyle.Grid) {
+                ChipRow("Grid columns", listOf("2", "3", "4"), part.columns - 2) { onChange(part.copy(columns = it + 2)) }
+            }
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Corner radius", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    Text("${part.radius}", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                }
+                Slider(
+                    value = part.radius.toFloat(),
+                    onValueChange = { onChange(part.copy(radius = it.toInt().coerceIn(0, 28))) },
+                    valueRange = 0f..28f,
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Show titles", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                Switch(part.showTitles, { onChange(part.copy(showTitles = it)) })
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Count and duration chips", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                Switch(part.badge, { onChange(part.copy(badge = it)) })
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Panel behind cards", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                Switch(part.cardBg, { onChange(part.copy(cardBg = it)) })
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Full-width line", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                Switch(part.lineFull, { onChange(part.copy(lineFull = it)) })
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Wide posters", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                 Switch(part.wide, { onChange(part.copy(wide = it)) })
             }
@@ -620,6 +755,7 @@ private fun PartSheet(
                 Text("Source names", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                 Switch(part.sourceNames, { onChange(part.copy(sourceNames = it)) })
             }
+            OutlinedButton(onClick = onDuplicate, modifier = Modifier.fillMaxWidth().height(52.dp)) { Text("Duplicate") }
             Button(
                 onClick = onRemove,
                 modifier = Modifier.fillMaxWidth().height(52.dp),
@@ -653,12 +789,13 @@ private fun PartContent(
     onPlay: (List<VideoItem>, Int) -> Unit,
 ) {
     val click: (BrowseItem) -> Unit = { it.play?.let { (list, idx) -> onPlay(list, idx) } ?: onOpen(it.series) }
+    val snapState = androidx.compose.foundation.lazy.rememberLazyListState()
     val label = part.title.ifBlank { if (part.kind == ShowKind.Category) sourceName else part.kind.label }
 
     Column(Modifier.padding(horizontal = 16.dp)) {
         Text(
             if (part.style == PartStyle.Spotlight && part.title.isBlank()) "$label on $sourceName" else label,
-            fontSize = 24.sp,
+            fontSize = when (part.titleSize) { 0 -> 18.sp; 2 -> 30.sp; else -> 24.sp },
             fontWeight = FontWeight.Bold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -668,7 +805,10 @@ private fun PartContent(
         }
         if (part.underline) {
             Spacer(Modifier.height(6.dp))
-            Box(Modifier.width(56.dp).height(3.dp).clip(RoundedCornerShape(2.dp)).background(MaterialTheme.colorScheme.primary))
+            Box(
+                Modifier.then(if (part.lineFull) Modifier.fillMaxWidth() else Modifier.width(56.dp))
+                    .height(3.dp).clip(RoundedCornerShape(2.dp)).background(MaterialTheme.colorScheme.primary),
+            )
         }
         Spacer(Modifier.height(10.dp))
     }
@@ -700,17 +840,21 @@ private fun PartContent(
 
     when (part.style) {
         PartStyle.Showcase -> LazyRow(
+            state = snapState,
+            flingBehavior = rememberSnapFlingBehavior(snapState),
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            itemsIndexed(items, key = { _, it -> it.key }) { i, it -> ShowcaseCard(i + 1, it) { click(it) } }
+            itemsIndexed(items, key = { _, it -> it.key }) { i, it -> ShowcaseCard(i + 1, it, part) { click(it) } }
         }
 
         PartStyle.Spotlight -> LazyRow(
+            state = snapState,
+            flingBehavior = rememberSnapFlingBehavior(snapState),
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            itemsIndexed(items, key = { _, it -> it.key }) { i, it -> SpotlightCard(i + 1, part.kind.label, it, part.wide) { click(it) } }
+            itemsIndexed(items, key = { _, it -> it.key }) { i, it -> SpotlightCard(i + 1, part.kind.label, it, part) { click(it) } }
         }
 
         PartStyle.Chart -> Column {
@@ -726,7 +870,7 @@ private fun PartContent(
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.width(60.dp),
                     )
-                    CoverImage(it, modifier = Modifier.width(if (part.wide) 96.dp else 52.dp).aspectRatio(if (part.wide) 16f / 9f else 2f / 3f).clip(RoundedCornerShape(10.dp)))
+                    CoverImage(it, modifier = Modifier.width(if (part.wide) 96.dp else 52.dp).aspectRatio(if (part.wide) 16f / 9f else 2f / 3f).clip(RoundedCornerShape(part.radius.dp)))
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
                         Text(it.title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -745,7 +889,7 @@ private fun PartContent(
                     CoverImage(
                         it,
                         modifier = Modifier.width(if (it.wide || part.wide) 110.dp else 56.dp).aspectRatio(if (it.wide || part.wide) 16f / 9f else 2f / 3f)
-                            .clip(RoundedCornerShape(8.dp)),
+                            .clip(RoundedCornerShape(part.radius.dp)),
                     )
                     Spacer(Modifier.width(14.dp))
                     Column(Modifier.weight(1f)) {
@@ -765,15 +909,18 @@ private fun PartContent(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             items(items, key = { it.key }) { it ->
-                ItemCard(it, it.wide || part.wide, Modifier.width(if (it.wide || part.wide) 176.dp else 116.dp)) { click(it) }
+                val w = it.wide || part.wide
+                val width = if (w) listOf(140, 176, 230)[part.size.coerceIn(0, 2)] else listOf(92, 116, 150)[part.size.coerceIn(0, 2)]
+                ItemCard(it, part, w, Modifier.width(width.dp)) { click(it) }
             }
         }
 
         PartStyle.Grid -> Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            for (chunk in items.chunked(3)) {
+            val cols = part.columns.coerceIn(2, 4)
+            for (chunk in items.chunked(cols)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    for (it in chunk) Box(Modifier.weight(1f)) { ItemCard(it, it.wide || part.wide, Modifier.fillMaxWidth()) { click(it) } }
-                    repeat(3 - chunk.size) { Spacer(Modifier.weight(1f)) }
+                    for (it in chunk) Box(Modifier.weight(1f)) { ItemCard(it, part, it.wide || part.wide, Modifier.fillMaxWidth()) { click(it) } }
+                    repeat(cols - chunk.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
         }
@@ -781,10 +928,29 @@ private fun PartContent(
 }
 
 @Composable
-private fun CoverImage(item: BrowseItem, modifier: Modifier) {
+private fun CoverImage(item: BrowseItem, modifier: Modifier, badge: Boolean = false, playIcon: Boolean = false) {
     val repo = LocalRepo.current
     Box(modifier) {
         TdImage(repo, item.cover, Modifier.fillMaxSize())
+        if (playIcon && item.play != null) {
+            Box(
+                Modifier.align(Alignment.Center).size(34.dp).clip(CircleShape).background(Color(0x99000000)),
+                contentAlignment = Alignment.Center,
+            ) { Icon(painterResource(R.drawable.ic_play), null, tint = Color.White, modifier = Modifier.size(22.dp)) }
+        }
+        if (badge && item.badge.isNotBlank()) {
+            Text(
+                item.badge,
+                color = Color.White,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier
+                    .align(if (item.play != null) Alignment.BottomEnd else Alignment.TopEnd)
+                    .padding(6.dp)
+                    .background(Color(0xB3000000), RoundedCornerShape(50))
+                    .padding(horizontal = 7.dp, vertical = 2.dp),
+            )
+        }
         if (item.progress > 0f) {
             LinearProgressIndicator(
                 progress = { item.progress },
@@ -795,40 +961,52 @@ private fun CoverImage(item: BrowseItem, modifier: Modifier) {
 }
 
 @Composable
-private fun ItemCard(item: BrowseItem, wide: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    Column(modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick)) {
+private fun ItemCard(item: BrowseItem, part: BrowsePart, wide: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(part.radius.dp)
+    Column(
+        modifier
+            .clip(shape)
+            .then(if (part.cardBg) Modifier.background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)) else Modifier)
+            .clickable(onClick = onClick),
+    ) {
         CoverImage(
             item,
-            modifier = Modifier.fillMaxWidth().aspectRatio(if (wide) 16f / 9f else 2f / 3f).clip(RoundedCornerShape(10.dp)),
+            modifier = Modifier.fillMaxWidth().aspectRatio(if (wide) 16f / 9f else 2f / 3f).clip(shape),
+            badge = part.badge,
+            playIcon = true,
         )
-        Text(
-            item.title,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.padding(top = 4.dp, start = 2.dp, end = 2.dp),
-        )
-        if (item.wide || wide) {
+        if (part.showTitles) {
             Text(
-                item.subtitle,
-                fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
+                item.title,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 2.dp),
+                modifier = Modifier.padding(top = 6.dp, start = 4.dp, end = 4.dp, bottom = if (item.wide) 0.dp else 4.dp),
             )
+            if (item.wide) {
+                Text(
+                    item.subtitle,
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(start = 4.dp, end = 4.dp, bottom = 4.dp),
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun SpotlightCard(rank: Int, kindLabel: String, item: BrowseItem, wide: Boolean, onClick: () -> Unit) {
+private fun SpotlightCard(rank: Int, kindLabel: String, item: BrowseItem, part: BrowsePart, onClick: () -> Unit) {
+    val wide = part.wide
+    val scale = listOf(0.85f, 1f, 1.15f)[part.size.coerceIn(0, 2)]
     Row(
         Modifier
-            .width(if (wide) 400.dp else 340.dp)
+            .width((if (wide) 400.dp else 340.dp) * scale)
             .height(190.dp)
-            .clip(RoundedCornerShape(26.dp))
+            .clip(RoundedCornerShape((part.radius + 16).dp))
             .background(Color(0xFF15161B))
             .clickable(onClick = onClick),
     ) {
@@ -858,22 +1036,22 @@ private fun SpotlightCard(rank: Int, kindLabel: String, item: BrowseItem, wide: 
                 .width(if (wide) 160.dp else 104.dp)
                 .fillMaxHeight()
                 .graphicsLayer { rotationZ = 4f }
-                .clip(RoundedCornerShape(16.dp)),
-        ) { CoverImage(item, Modifier.fillMaxSize()) }
+                .clip(RoundedCornerShape(part.radius.dp + 6.dp)),
+        ) { CoverImage(item, Modifier.fillMaxSize(), badge = part.badge) }
     }
 }
 
 @Composable
-private fun ShowcaseCard(rank: Int, item: BrowseItem, onClick: () -> Unit) {
+private fun ShowcaseCard(rank: Int, item: BrowseItem, part: BrowsePart, onClick: () -> Unit) {
     Box(
         Modifier
-            .width(320.dp)
+            .width(listOf(260, 320, 380)[part.size.coerceIn(0, 2)].dp)
             .aspectRatio(16f / 9f)
-            .clip(RoundedCornerShape(24.dp))
+            .clip(RoundedCornerShape((part.radius + 14).dp))
             .background(Color(0xFF15161B))
             .clickable(onClick = onClick),
     ) {
-        CoverImage(item, Modifier.fillMaxSize())
+        CoverImage(item, Modifier.fillMaxSize(), playIcon = false)
         Box(
             Modifier.fillMaxSize().background(
                 androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000))),
@@ -884,8 +1062,21 @@ private fun ShowcaseCard(rank: Int, item: BrowseItem, onClick: () -> Unit) {
             contentAlignment = Alignment.Center,
         ) { Text("$rank", fontWeight = FontWeight.Bold) }
         Column(Modifier.align(Alignment.BottomStart).padding(16.dp)) {
-            Text(item.title, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(item.subtitle, fontSize = 12.sp, color = Color(0xFFDDDDDD), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (part.showTitles) Text(item.title, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (part.showTitles) Text(item.subtitle, fontSize = 12.sp, color = Color(0xFFDDDDDD), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun ChipRow(label: String, options: List<String>, selected: Int, onPick: (Int) -> Unit) {
+    Column {
+        Text(label, style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(6.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            options.forEachIndexed { i, o ->
+                androidx.compose.material3.FilterChip(selected = i == selected, onClick = { onPick(i) }, label = { Text(o) })
+            }
         }
     }
 }

@@ -20,6 +20,9 @@ import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Home
@@ -151,14 +154,18 @@ private fun Home(vm: AppVm, onPlay: (List<VideoItem>, Int) -> Unit) {
     Scaffold(
         bottomBar = {
             NavigationBar {
-                NavigationBarItem(selected = tab == 0, onClick = { tab = 0 }, icon = { Icon(Icons.Filled.Home, null) }, label = { Text("Library") })
-                NavigationBarItem(selected = tab == 1, onClick = { tab = 1 }, icon = { Icon(Icons.Filled.Settings, null) }, label = { Text("Settings") })
+                NavigationBarItem(selected = tab == 0, onClick = { tab = 0 }, icon = { Icon(Icons.Filled.Home, null) }, label = { Text("Browse") })
+                NavigationBarItem(selected = tab == 1, onClick = { tab = 1 }, icon = { Icon(Icons.AutoMirrored.Filled.List, null) }, label = { Text("Library") })
+                NavigationBarItem(selected = tab == 2, onClick = { tab = 2 }, icon = { Icon(Icons.Filled.Settings, null) }, label = { Text("Settings") })
             }
         },
     ) { pad ->
         Box(Modifier.padding(pad).fillMaxSize()) {
-            if (tab == 0) LibraryScreen(vm, onOpen = { openSeries = it }, goSettings = { tab = 1 })
-            else SettingsScreen(vm, done = { tab = 0 })
+            when (tab) {
+                0 -> BrowseScreen(vm, onOpen = { openSeries = it }, onPlay = onPlay, goSettings = { tab = 2 })
+                1 -> LibraryScreen(vm, onOpen = { openSeries = it }, goSettings = { tab = 2 })
+                else -> SettingsScreen(vm, done = { tab = 0 })
+            }
         }
     }
 }
@@ -174,11 +181,17 @@ private fun SeriesScreen(
 ) {
     BackHandler(onBack = onBack)
     val layout by vm.layout.collectAsStateWithLifecycle()
+    val favs by vm.favorites.collectAsStateWithLifecycle()
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+                actions = {
+                    IconButton(onClick = { vm.toggleFavorite(name) }) {
+                        Icon(if (name in favs) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, "Favorite")
+                    }
+                },
             )
         },
     ) { pad ->

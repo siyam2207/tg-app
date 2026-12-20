@@ -275,6 +275,7 @@ fun PlayerScreen(repo: TdRepo, queue: List<VideoItem>, startIndex: Int, onClose:
     // ---- load media whenever the episode changes --------------------------
     LaunchedEffect(index) {
         val v = queue[index]
+        Stats.recordPlay(prefs, v)
         val src = ProgressiveMediaSource.Factory(TdDataSource.Factory(repo))
             .createMediaSource(MediaItem.fromUri(Uri.parse("td:///${v.fileId}?size=${v.size}")))
         val saved = prefs.getLong(posKey(v), 0L)

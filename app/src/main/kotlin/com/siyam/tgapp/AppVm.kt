@@ -10,7 +10,7 @@ import java.io.File
 
 class AppVm(app: Application) : AndroidViewModel(app) {
 
-    private val prefs = app.getSharedPreferences("tgapp", 0)
+    val prefs = app.getSharedPreferences("tgapp", 0)
     val repo = TdRepo(app)
 
     val auth get() = repo.authState
@@ -87,6 +87,40 @@ class AppVm(app: Application) : AndroidViewModel(app) {
     fun setLayout(l: LibraryLayout) {
         _layout.value = l
         saveLayout(prefs, l)
+    }
+
+    private val _parts = MutableStateFlow(
+        decodeParts(prefs.getString("browse_parts", null)).ifEmpty { defaultParts() },
+    )
+    val parts: StateFlow<List<BrowsePart>> = _parts
+
+    private fun setParts(l: List<BrowsePart>) {
+        _parts.value = l
+        prefs.edit().putString("browse_parts", encodeParts(l)).apply()
+    }
+
+    fun addPart(p: BrowsePart) = setParts(_parts.value + p)
+    fun updatePart(p: BrowsePart) = setParts(_parts.value.map { if (it.id == p.id) p else it })
+    fun removePart(id: String) = setParts(_parts.value.filterNot { it.id == id })
+    fun resetParts() = setParts(defaultParts())
+    fun movePart(id: String, delta: Int) {
+        val l = _parts.value.toMutableList()
+        val i = l.indexOfFirst { it.id == id }
+        val j = i + delta
+        if (i < 0 || j !in l.indices) return
+        val x = l.removeAt(i)
+        l.add(j, x)
+        setParts(l)
+    }
+
+    private val _favorites = MutableStateFlow(prefs.getStringSet("favs", emptySet()) ?: emptySet())
+    val favorites: StateFlow<Set<String>> = _favorites
+
+    fun toggleFavorite(name: String) {
+        val n = _favorites.value.toMutableSet()
+        if (!n.add(name)) n.remove(name)
+        _favorites.value = n
+        prefs.edit().putStringSet("favs", HashSet(n)).apply()
     }
 
     private val _busy = MutableStateFlow(false)

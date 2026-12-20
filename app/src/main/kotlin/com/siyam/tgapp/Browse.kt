@@ -1,0 +1,813 @@
+package com.siyam.tgapp
+
+import android.content.SharedPreferences
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+import kotlin.random.Random
+
+// ======================================================================================
+// Model
+// ======================================================================================
+
+enum class ShowKind(val label: String) {
+    Popular("Popular"),
+    Latest("Latest"),
+    ForYou("For you"),
+    SearchWord("Search word"),
+    Continue("Continue watching"),
+    AddedLately("Added lately"),
+    NotWatched("Not watched yet"),
+    Favorites("Favorites"),
+}
+
+enum class PartStyle(val label: String) {
+    Spotlight("Spotlight"),
+    Chart("Chart"),
+    List("List"),
+    Row("Row"),
+    Grid("Grid"),
+}
+
+/** One block ("part") of the Browse page. The user can add, reorder, hide, remove and configure these. */
+data class BrowsePart(
+    val id: String,
+    val kind: ShowKind,
+    /** "strip" = whatever is picked in the category strip, "all" = everything, otherwise a category id. */
+    val source: String = "strip",
+    val style: PartStyle = PartStyle.Row,
+    val title: String = "",
+    val count: Int = 15,
+    val underline: Boolean = true,
+    val sourceNames: Boolean = true,
+    val visible: Boolean = true,
+    /** Only used by [ShowKind.SearchWord]. */
+    val word: String = "",
+)
+
+fun newPart(kind: ShowKind, style: PartStyle = PartStyle.Row) = BrowsePart(UUID.randomUUID().toString(), kind, style = style)
+
+fun defaultParts(): List<BrowsePart> = listOf(
+    newPart(ShowKind.Continue),
+    newPart(ShowKind.Popular, PartStyle.Chart).copy(count = 5),
+    newPart(ShowKind.Latest),
+    newPart(ShowKind.ForYou),
+    newPart(ShowKind.Favorites),
+)
+
+fun encodeParts(list: List<BrowsePart>): String {
+    val arr = JSONArray()
+    for (p in list) {
+        arr.put(
+            JSONObject()
+                .put("id", p.id).put("kind", p.kind.name).put("source", p.source).put("style", p.style.name)
+                .put("title", p.title).put("count", p.count).put("underline", p.underline)
+                .put("sourceNames", p.sourceNames).put("visible", p.visible).put("word", p.word),
+        )
+    }
+    return arr.toString()
+}
+
+fun decodeParts(s: String?): List<BrowsePart> {
+    if (s.isNullOrBlank()) return emptyList()
+    return try {
+        val arr = JSONArray(s)
+        (0 until arr.length()).mapNotNull { i ->
+            val o = arr.getJSONObject(i)
+            val kind = runCatching { ShowKind.valueOf(o.getString("kind")) }.getOrNull() ?: return@mapNotNull null
+            BrowsePart(
+                id = o.getString("id"),
+                kind = kind,
+                source = o.optString("source", "strip"),
+                style = runCatching { PartStyle.valueOf(o.getString("style")) }.getOrDefault(PartStyle.Row),
+                title = o.optString("title", ""),
+                count = o.optInt("count", 15),
+                underline = o.optBoolean("underline", true),
+                sourceNames = o.optBoolean("sourceNames", true),
+                visible = o.optBoolean("visible", true),
+                word = o.optString("word", ""),
+            )
+        }
+    } catch (e: Exception) {
+        emptyList()
+    }
+}
+
+/** One thing shown inside a part: either a series (opens it) or an episode (plays it). */
+class BrowseItem(
+    val key: String,
+    val title: String,
+    val subtitle: String,
+    val cover: Int,
+    val progress: Float,
+    val series: String,
+    val play: Pair<List<VideoItem>, Int>?,
+    val wide: Boolean,
+)
+
+// ======================================================================================
+// Engine: turns a part + the library into items
+// ======================================================================================
+
+fun buildItems(
+    part: BrowsePart,
+    lib: Map<String, List<VideoItem>>,
+    cats: List<Category>,
+    stripCat: String?,
+    favs: Set<String>,
+    prefs: SharedPreferences,
+): List<BrowseItem> {
+    val catId = when (part.source) {
+        "strip" -> stripCat
+        "all" -> null
+        else -> part.source
+    }
+    val cat = cats.firstOrNull { it.id == catId }
+    if (catId != null && cat == null) return emptyList()
+
+    val series: List<Pair<String, List<VideoItem>>> = lib.entries.mapNotNull { (n, eps) ->
+        val e = if (cat == null) eps else eps.filter { cat.matches(it) }
+        if (e.isEmpty()) null else n to e
+    }
+    val plays = Stats.allPlays(prefs)
+    val n = part.count.coerceAtLeast(1)
+
+    fun seriesItem(p: Pair<String, List<VideoItem>>) = BrowseItem(
+        key = p.first, title = p.first, subtitle = "${p.second.size} videos",
+        cover = seriesCover(p.second), progress = 0f, series = p.first, play = null, wide = false,
+    )
+
+    fun episodeItem(v: VideoItem, progress: Float): BrowseItem? {
+        val eps = lib[v.series] ?: return null
+        val idx = eps.indexOfFirst { it.messageId == v.messageId }
+        if (idx < 0) return null
+        return BrowseItem(
+            key = "ep_${v.messageId}", title = v.title, subtitle = v.series,
+            cover = if (v.thumbFileId != 0) v.thumbFileId else seriesCover(eps),
+            progress = progress, series = v.series, play = eps to idx, wide = true,
+        )
+    }
+
+    fun latest(p: Pair<String, List<VideoItem>>) = p.second.maxOf { it.messageId }
+
+    return when (part.kind) {
+        ShowKind.Popular -> series
+            .sortedWith(compareByDescending<Pair<String, List<VideoItem>>> { plays[it.first] ?: 0 }.thenByDescending { it.second.size })
+            .take(n).map { seriesItem(it) }
+
+        ShowKind.Latest -> series.sortedByDescending { latest(it) }.take(n).map { seriesItem(it) }
+
+        ShowKind.ForYou -> {
+            val byMsg = lib.values.flatten().associateBy { it.messageId }
+            val recent = Stats.history(prefs).take(8).mapNotNull { byMsg[it.msg]?.series }.distinct()
+            val prefCats = cats.filter { c -> recent.any { s -> lib[s]?.any { c.matches(it) } == true } }
+            val pool = series.filter { it.first !in recent }
+            val liked = if (prefCats.isEmpty()) pool else pool.filter { (_, e) -> prefCats.any { c -> e.any { c.matches(it) } } }.ifEmpty { pool }
+            val seed = System.currentTimeMillis() / 86_400_000L
+            liked.shuffled(Random(seed)).take(n).map { seriesItem(it) }
+        }
+
+        ShowKind.SearchWord -> {
+            val w = part.word.trim()
+            if (w.isEmpty()) emptyList()
+            else series
+                .filter { (name, e) -> name.contains(w, true) || e.any { it.searchText.contains(w, true) || it.title.contains(w, true) } }
+                .sortedByDescending { latest(it) }.take(n).map { seriesItem(it) }
+        }
+
+        ShowKind.Continue -> {
+            val byMsg = lib.values.flatten().associateBy { it.messageId }
+            val out = mutableListOf<BrowseItem>()
+            for (h in Stats.history(prefs)) {
+                val v = byMsg[h.msg] ?: continue
+                val key = "pos_${v.chatId}_${v.messageId}"
+                if (!prefs.contains(key)) continue
+                if (cat != null && !cat.matches(v)) continue
+                val pos = prefs.getLong(key, 0L)
+                val progress = if (v.durationSec > 0) (pos / 1000f / v.durationSec).coerceIn(0f, 1f) else 0f
+                episodeItem(v, progress)?.let { out.add(it) }
+                if (out.size >= n) break
+            }
+            out
+        }
+
+        ShowKind.AddedLately -> series
+            .flatMap { (name, e) -> e.map { name to it } }
+            .sortedByDescending { it.second.messageId }
+            .take(n).mapNotNull { episodeItem(it.second, 0f) }
+
+        ShowKind.NotWatched -> series
+            .filter { (plays[it.first] ?: 0) == 0 }
+            .sortedByDescending { latest(it) }.take(n).map { seriesItem(it) }
+
+        ShowKind.Favorites -> series
+            .filter { it.first in favs }
+            .sortedBy { it.first.lowercase() }.take(n).map { seriesItem(it) }
+    }
+}
+
+// ======================================================================================
+// Screen
+// ======================================================================================
+
+val LocalRepo = androidx.compose.runtime.staticCompositionLocalOf<TdRepo> { error("no repo") }
+
+@Composable
+fun BrowseScreen(vm: AppVm, onOpen: (String) -> Unit, onPlay: (List<VideoItem>, Int) -> Unit, goSettings: () -> Unit) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalRepo provides vm.repo) { BrowseBody(vm, onOpen, onPlay, goSettings) }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BrowseBody(
+    vm: AppVm,
+    onOpen: (String) -> Unit,
+    onPlay: (List<VideoItem>, Int) -> Unit,
+    goSettings: () -> Unit,
+) {
+    val lib by vm.library.collectAsStateWithLifecycle()
+    val chat by vm.mainChat.collectAsStateWithLifecycle()
+    val chatTitle by vm.mainChatTitle.collectAsStateWithLifecycle()
+    val cats by vm.categories.collectAsStateWithLifecycle()
+    val layout by vm.layout.collectAsStateWithLifecycle()
+    val parts by vm.parts.collectAsStateWithLifecycle()
+    val favs by vm.favorites.collectAsStateWithLifecycle()
+    val busy by vm.busy.collectAsStateWithLifecycle()
+
+    var editing by remember { mutableStateOf(false) }
+    var stripCat by remember { mutableStateOf<String?>(null) }
+    var sheetFor by remember { mutableStateOf<String?>(null) }
+    var adding by remember { mutableStateOf(false) }
+    var moreMenu by remember { mutableStateOf(false) }
+
+    LaunchedEffect(chat) {
+        if (chat != 0L && lib.isEmpty()) vm.refreshLibrary()
+    }
+    BackHandler(enabled = editing) { editing = false }
+
+    Column(Modifier.fillMaxSize()) {
+        TopAppBar(
+            title = { Text(if (editing) "Edit Browse" else "Browse") },
+            actions = {
+                if (editing) {
+                    IconButton(onClick = { adding = true }) { Icon(Icons.Filled.Add, "Add a part") }
+                    Box {
+                        IconButton(onClick = { moreMenu = true }) { Icon(Icons.Filled.MoreVert, "More") }
+                        DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }) {
+                            DropdownMenuItem(text = { Text("Reset to default") }, onClick = { vm.resetParts(); moreMenu = false })
+                        }
+                    }
+                    TextButton(onClick = { editing = false }) { Text("Done") }
+                } else {
+                    IconButton(onClick = { vm.refreshLibrary() }) { Icon(Icons.Filled.Refresh, "Refresh") }
+                    IconButton(onClick = { editing = true }) { Icon(Icons.Filled.Edit, "Edit Browse") }
+                }
+            },
+        )
+        if (busy) LinearProgressIndicator(Modifier.fillMaxWidth()) else Spacer(Modifier.height(4.dp))
+
+        if (chat == 0L) {
+            Column(
+                Modifier.fillMaxSize().padding(24.dp),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text("No channel selected yet", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(12.dp))
+                Button(onClick = goSettings) { Text("Choose your main channel") }
+            }
+            return@Column
+        }
+
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
+            // the strip: pick a category once, parts set to "strip" follow it
+            if (cats.isNotEmpty()) {
+                item {
+                    val size = circleSize(layout.catSize)
+                    val shape = if (layout.catShape == 1) RoundedCornerShape(size / 4) else CircleShape
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        item {
+                            CategoryCircle("All", null, size, shape, layout.showCatLabels, stripCat == null, { stripCat = null }, null)
+                        }
+                        items(cats, key = { it.id }) { c ->
+                            CategoryCircle(
+                                c.name, c.photo, size, shape, layout.showCatLabels, stripCat == c.id,
+                                { stripCat = if (stripCat == c.id) null else c.id }, null,
+                            )
+                        }
+                    }
+                }
+            }
+
+            itemsIndexed(parts, key = { _, p -> p.id }) { index, part ->
+                val items = remember(part, lib, cats, stripCat, favs) { buildItems(part, lib, cats, stripCat, favs, vm.prefs) }
+                if (editing || (part.visible && items.isNotEmpty())) {
+                    val sourceName = when (part.source) {
+                        "strip" -> cats.firstOrNull { it.id == stripCat }?.name ?: chatTitle
+                        "all" -> chatTitle
+                        else -> cats.firstOrNull { it.id == part.source }?.name ?: "Missing category"
+                    }
+                    Column(Modifier.padding(bottom = 14.dp)) {
+                        if (editing) {
+                            PartControlBar(
+                                part = part,
+                                canUp = index > 0,
+                                canDown = index < parts.lastIndex,
+                                onUp = { vm.movePart(part.id, -1) },
+                                onDown = { vm.movePart(part.id, 1) },
+                                onTune = { sheetFor = part.id },
+                                onToggle = { vm.updatePart(part.copy(visible = !part.visible)) },
+                                onDelete = { vm.removePart(part.id) },
+                            )
+                        }
+                        Column(Modifier.alpha(if (part.visible) 1f else 0.4f)) {
+                            PartContent(part, items, sourceName, onOpen, onPlay)
+                        }
+                    }
+                }
+            }
+
+            if (editing) {
+                item {
+                    OutlinedButton(
+                        onClick = { adding = true },
+                        modifier = Modifier.fillMaxWidth().padding(16.dp).height(56.dp),
+                        shape = RoundedCornerShape(16.dp),
+                    ) {
+                        Icon(Icons.Filled.Add, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Add a part")
+                    }
+                }
+            }
+        }
+    }
+
+    if (adding) {
+        AlertDialog(
+            onDismissRequest = { adding = false },
+            title = { Text("Add a part") },
+            confirmButton = { TextButton(onClick = { adding = false }) { Text("Cancel") } },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    for (k in ShowKind.entries) {
+                        Text(
+                            k.label,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    val p = newPart(k)
+                                    vm.addPart(p)
+                                    adding = false
+                                    sheetFor = p.id
+                                }
+                                .padding(vertical = 14.dp),
+                        )
+                    }
+                }
+            },
+        )
+    }
+
+    parts.firstOrNull { it.id == sheetFor }?.let { part ->
+        PartSheet(
+            part = part,
+            cats = cats,
+            onChange = { vm.updatePart(it) },
+            onRemove = { vm.removePart(part.id); sheetFor = null },
+            onClose = { sheetFor = null },
+        )
+    }
+}
+
+// ======================================================================================
+// Editing widgets
+// ======================================================================================
+
+@Composable
+private fun PartControlBar(
+    part: BrowsePart,
+    canUp: Boolean,
+    canDown: Boolean,
+    onUp: () -> Unit,
+    onDown: () -> Unit,
+    onTune: () -> Unit,
+    onToggle: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    Row(
+        Modifier
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f))
+            .border(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f), RoundedCornerShape(20.dp))
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(38.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primaryContainer),
+            contentAlignment = Alignment.Center,
+        ) { Text(part.kind.label.take(1), fontWeight = FontWeight.Bold) }
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(part.kind.label, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(part.style.label, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        IconButton(onClick = onUp, enabled = canUp) { Icon(Icons.Filled.KeyboardArrowUp, "Move up") }
+        IconButton(onClick = onDown, enabled = canDown) { Icon(Icons.Filled.KeyboardArrowDown, "Move down") }
+        IconButton(onClick = onTune) { Icon(painterResource(R.drawable.ic_tune), "Settings") }
+        IconButton(onClick = onToggle) {
+            Icon(painterResource(if (part.visible) R.drawable.ic_visibility else R.drawable.ic_visibility_off), "Show or hide")
+        }
+        IconButton(onClick = onDelete) { Icon(painterResource(R.drawable.ic_delete), "Remove") }
+    }
+}
+
+@Composable
+private fun <T> DropdownField(current: String, options: List<Pair<String, T>>, onPick: (T) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        Row(
+            Modifier
+                .clip(RoundedCornerShape(50))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .clickable { open = true }
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(current, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.width(8.dp))
+            Text("⇅", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            for ((label, value) in options) {
+                DropdownMenuItem(text = { Text(label) }, onClick = { onPick(value); open = false })
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PartSheet(
+    part: BrowsePart,
+    cats: List<Category>,
+    onChange: (BrowsePart) -> Unit,
+    onRemove: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var title by remember(part.id) { mutableStateOf(part.title) }
+    var word by remember(part.id) { mutableStateOf(part.word) }
+    val sources = listOf("The one picked in the strip" to "strip", "Everything" to "all") + cats.map { it.name to it.id }
+    val sourceLabel = sources.firstOrNull { it.second == part.source }?.first ?: "Missing category"
+
+    ModalBottomSheet(onDismissRequest = onClose, sheetState = sheetState) {
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(part.kind.label, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                TextButton(onClick = onClose) { Text("Done") }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Shows", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                DropdownField(part.kind.label, ShowKind.entries.map { it.label to it }) { onChange(part.copy(kind = it)) }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Source", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                DropdownField(sourceLabel, sources) { onChange(part.copy(source = it)) }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Style", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                DropdownField(part.style.label, PartStyle.entries.map { it.label to it }) { onChange(part.copy(style = it)) }
+            }
+            if (part.kind == ShowKind.SearchWord) {
+                OutlinedTextField(
+                    word, { word = it; onChange(part.copy(word = it)) },
+                    label = { Text("Word to search for") }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            OutlinedTextField(
+                title, { title = it; onChange(part.copy(title = it)) },
+                label = { Text("Title") },
+                placeholder = { Text(part.kind.label) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("How many", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        "${part.count}",
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier
+                            .background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f), RoundedCornerShape(50))
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                    )
+                }
+                Slider(
+                    value = part.count.toFloat(),
+                    onValueChange = { onChange(part.copy(count = it.toInt().coerceIn(1, 30))) },
+                    valueRange = 1f..30f,
+                    steps = 28,
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Line under the title", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                Switch(part.underline, { onChange(part.copy(underline = it)) })
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Source names", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                Switch(part.sourceNames, { onChange(part.copy(sourceNames = it)) })
+            }
+            Button(
+                onClick = onRemove,
+                modifier = Modifier.fillMaxWidth().height(52.dp),
+                colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                    contentColor = MaterialTheme.colorScheme.error,
+                ),
+            ) {
+                Icon(painterResource(R.drawable.ic_delete), null)
+                Spacer(Modifier.width(8.dp))
+                Text("Remove")
+            }
+        }
+    }
+}
+
+// ======================================================================================
+// Rendering of a part
+// ======================================================================================
+
+@Composable
+private fun PartContent(
+    part: BrowsePart,
+    items: List<BrowseItem>,
+    sourceName: String,
+    onOpen: (String) -> Unit,
+    onPlay: (List<VideoItem>, Int) -> Unit,
+) {
+    val click: (BrowseItem) -> Unit = { it.play?.let { (list, idx) -> onPlay(list, idx) } ?: onOpen(it.series) }
+    val label = part.title.ifBlank { part.kind.label }
+
+    Column(Modifier.padding(horizontal = 16.dp)) {
+        Text(
+            if (part.style == PartStyle.Spotlight && part.title.isBlank()) "$label on $sourceName" else label,
+            fontSize = 24.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (part.sourceNames) {
+            Text(sourceName, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (part.underline) {
+            Spacer(Modifier.height(6.dp))
+            Box(Modifier.width(56.dp).height(3.dp).clip(RoundedCornerShape(2.dp)).background(MaterialTheme.colorScheme.primary))
+        }
+        Spacer(Modifier.height(10.dp))
+    }
+
+    if (items.isEmpty()) {
+        Text(
+            "Nothing here yet",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+        return
+    }
+
+    when (part.style) {
+        PartStyle.Spotlight -> LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            itemsIndexed(items, key = { _, it -> it.key }) { i, it -> SpotlightCard(i + 1, part.kind.label, it) { click(it) } }
+        }
+
+        PartStyle.Chart -> Column {
+            items.forEachIndexed { i, it ->
+                Row(
+                    Modifier.fillMaxWidth().clickable { click(it) }.padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        "%02d".format(i + 1),
+                        fontSize = 30.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.width(60.dp),
+                    )
+                    CoverImage(it, modifier = Modifier.width(52.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(10.dp)))
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(it.title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(it.subtitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                    }
+                }
+            }
+        }
+
+        PartStyle.List -> Column {
+            for (it in items) {
+                Row(
+                    Modifier.fillMaxWidth().clickable { click(it) }.padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CoverImage(
+                        it,
+                        modifier = Modifier.width(if (it.wide) 110.dp else 56.dp).aspectRatio(if (it.wide) 16f / 9f else 2f / 3f)
+                            .clip(RoundedCornerShape(8.dp)),
+                    )
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(it.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(it.subtitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+                        if (it.progress > 0f) {
+                            Spacer(Modifier.height(4.dp))
+                            LinearProgressIndicator(progress = { it.progress }, modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                }
+            }
+        }
+
+        PartStyle.Row -> LazyRow(
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            items(items, key = { it.key }) { it ->
+                ItemCard(it, Modifier.width(if (it.wide) 176.dp else 116.dp)) { click(it) }
+            }
+        }
+
+        PartStyle.Grid -> Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            for (chunk in items.chunked(3)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    for (it in chunk) Box(Modifier.weight(1f)) { ItemCard(it, Modifier.fillMaxWidth()) { click(it) } }
+                    repeat(3 - chunk.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CoverImage(item: BrowseItem, modifier: Modifier) {
+    val repo = LocalRepo.current
+    Box(modifier) {
+        TdImage(repo, item.cover, Modifier.fillMaxSize())
+        if (item.progress > 0f) {
+            LinearProgressIndicator(
+                progress = { item.progress },
+                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ItemCard(item: BrowseItem, modifier: Modifier, onClick: () -> Unit) {
+    Column(modifier.clip(RoundedCornerShape(10.dp)).clickable(onClick = onClick)) {
+        CoverImage(
+            item,
+            modifier = Modifier.fillMaxWidth().aspectRatio(if (item.wide) 16f / 9f else 2f / 3f).clip(RoundedCornerShape(10.dp)),
+        )
+        Text(
+            item.title,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 4.dp, start = 2.dp, end = 2.dp),
+        )
+        if (item.wide) {
+            Text(
+                item.subtitle,
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 2.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun SpotlightCard(rank: Int, kindLabel: String, item: BrowseItem, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .width(340.dp)
+            .height(190.dp)
+            .clip(RoundedCornerShape(26.dp))
+            .background(Color(0xFF15161B))
+            .clickable(onClick = onClick),
+    ) {
+        Column(Modifier.weight(1f).fillMaxHeight().padding(18.dp), verticalArrangement = Arrangement.Center) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(34.dp).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.primaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) { Text("$rank", fontWeight = FontWeight.Bold) }
+                Spacer(Modifier.width(10.dp))
+                Text(kindLabel, color = MaterialTheme.colorScheme.onSurfaceVariant, letterSpacing = 1.sp)
+            }
+            Spacer(Modifier.height(12.dp))
+            Text(item.title, fontSize = 20.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                item.subtitle,
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Box(
+            Modifier
+                .padding(14.dp)
+                .width(104.dp)
+                .fillMaxHeight()
+                .graphicsLayer { rotationZ = 4f }
+                .clip(RoundedCornerShape(16.dp)),
+        ) { CoverImage(item, Modifier.fillMaxSize()) }
+    }
+}

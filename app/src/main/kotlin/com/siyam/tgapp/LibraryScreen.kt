@@ -76,7 +76,7 @@ import coil.compose.AsyncImage
 import java.io.File
 import java.util.UUID
 
-private fun circleSize(level: Int): Dp = when (level) {
+fun circleSize(level: Int): Dp = when (level) {
     0 -> 56.dp
     2 -> 84.dp
     else -> 68.dp
@@ -285,7 +285,7 @@ fun LibraryScreen(vm: AppVm, onOpen: (String) -> Unit, goSettings: () -> Unit) {
 // ---------------------------------------------------------------------------------
 
 @Composable
-private fun CategoryCircle(
+fun CategoryCircle(
     name: String,
     photo: String?,
     size: Dp,

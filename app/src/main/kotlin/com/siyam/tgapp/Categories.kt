@@ -86,6 +86,9 @@ data class LibraryLayout(
     // theme
     val accent: Int = 0,
     val amoled: Boolean = false,
+    /** Custom accent as #RRGGBB; empty = use the preset. */
+    val accentHex: String = "",
+    val fontScale: Float = 1f,
 )
 
 fun loadLayout(p: SharedPreferences): LibraryLayout {
@@ -109,6 +112,8 @@ fun loadLayout(p: SharedPreferences): LibraryLayout {
         epThumbs = p.getBoolean("lay_epthumbs", d.epThumbs),
         accent = p.getInt("lay_accent", d.accent),
         amoled = p.getBoolean("lay_amoled", d.amoled),
+        accentHex = p.getString("lay_accenthex", d.accentHex) ?: "",
+        fontScale = p.getFloat("lay_fontscale", d.fontScale),
     )
 }
 
@@ -132,6 +137,8 @@ fun saveLayout(p: SharedPreferences, l: LibraryLayout) {
         .putBoolean("lay_epthumbs", l.epThumbs)
         .putInt("lay_accent", l.accent)
         .putBoolean("lay_amoled", l.amoled)
+        .putString("lay_accenthex", l.accentHex)
+        .putFloat("lay_fontscale", l.fontScale)
         .apply()
 }
 

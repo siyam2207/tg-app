@@ -195,6 +195,13 @@ fun PlayerScreen(repo: TdRepo, queue: List<VideoItem>, startIndex: Int, onClose:
     val ctx = LocalContext.current
     val prefs = remember { ctx.getSharedPreferences("tgapp", 0) }
     val activity = remember(ctx) { findActivity(ctx) }
+    val seekMs = remember { prefs.getInt("pl_seek", 10) * 1000 }
+    val skipSec = remember { prefs.getInt("pl_skip", 85) }
+    val swipeMs = remember { prefs.getInt("pl_swipe", 90) * 1000f }
+    val hideMs = remember { prefs.getInt("pl_hide", 4) * 1000L }
+    val autoNext = remember { prefs.getBoolean("pl_autonext", true) }
+    val resumeOn = remember { prefs.getBoolean("pl_resume", true) }
+    val holdStart = remember { SPEED_STOPS.indexOf(prefs.getFloat("pl_hold", 2f)).let { if (it < 0) HOLD_START_INDEX else it } }
     val audio = remember { ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
 
     var index by remember { mutableIntStateOf(startIndex.coerceIn(0, queue.lastIndex)) }
@@ -221,7 +228,7 @@ fun PlayerScreen(repo: TdRepo, queue: List<VideoItem>, startIndex: Int, onClose:
     var durationMs by remember { mutableFloatStateOf(0f) }
     var dragging by remember { mutableStateOf(false) }
     var showRemaining by remember { mutableStateOf(false) }
-    var speed by remember { mutableFloatStateOf(1f) }
+    var speed by remember { mutableFloatStateOf(prefs.getFloat("pl_speed", 1f)) }
     var fastHold by remember { mutableStateOf(false) }
     var holdSpeed by remember { mutableFloatStateOf(2f) }
     var holdDragged by remember { mutableStateOf(false) }
@@ -278,7 +285,7 @@ fun PlayerScreen(repo: TdRepo, queue: List<VideoItem>, startIndex: Int, onClose:
         Stats.recordPlay(prefs, v)
         val src = ProgressiveMediaSource.Factory(TdDataSource.Factory(repo))
             .createMediaSource(MediaItem.fromUri(Uri.parse("td:///${v.fileId}?size=${v.size}")))
-        val saved = prefs.getLong(posKey(v), 0L)
+        val saved = if (resumeOn) prefs.getLong(posKey(v), 0L) else 0L
         exo.setMediaSource(src, saved)
         exo.playbackParameters = PlaybackParameters(speed)
         exo.prepare()
@@ -298,7 +305,7 @@ fun PlayerScreen(repo: TdRepo, queue: List<VideoItem>, startIndex: Int, onClose:
                     val finished = currentItem
                     prefs.edit().remove(posKey(finished)).apply()
                     dropCache(finished)
-                    if (index < queue.lastIndex) index++ else onClose()
+                    if (autoNext && index < queue.lastIndex) index++ else onClose()
                 }
             }
         }
@@ -340,7 +347,7 @@ fun PlayerScreen(repo: TdRepo, queue: List<VideoItem>, startIndex: Int, onClose:
     // controls hide on their own while playing
     LaunchedEffect(showControls, isPlaying, dragging, dialog) {
         if (showControls && isPlaying && !dragging && dialog == null) {
-            delay(4000)
+            delay(hideMs)
             showControls = false
         }
     }
@@ -417,8 +424,8 @@ fun PlayerScreen(repo: TdRepo, queue: List<VideoItem>, startIndex: Int, onClose:
                             if (!locked) {
                                 val third = size.width / 3f
                                 when {
-                                    o.x < third -> seekBy(-10_000)
-                                    o.x > third * 2f -> seekBy(10_000)
+                                    o.x < third -> seekBy(-seekMs.toLong())
+                                    o.x > third * 2f -> seekBy(seekMs.toLong())
                                     else -> togglePlay()
                                 }
                             }
@@ -444,10 +451,10 @@ fun PlayerScreen(repo: TdRepo, queue: List<VideoItem>, startIndex: Int, onClose:
 
                         if (!finishedEarly) {
                             // press and hold: 2x; drag left/right to change speed
-                            holdSpeed = 2f
+                            holdSpeed = SPEED_STOPS[holdStart]
                             holdDragged = false
                             fastHold = true
-                            exo.playbackParameters = PlaybackParameters(2f)
+                            exo.playbackParameters = PlaybackParameters(SPEED_STOPS[holdStart])
                             val stepPx = 44.dp.toPx()
                             while (true) {
                                 val ev = awaitPointerEvent()
@@ -455,7 +462,7 @@ fun PlayerScreen(repo: TdRepo, queue: List<VideoItem>, startIndex: Int, onClose:
                                 if (!ch.pressed) break
                                 val dx = ch.position.x - down.position.x
                                 val steps = (dx / stepPx).toInt()
-                                val s = SPEED_STOPS[(HOLD_START_INDEX + steps).coerceIn(0, SPEED_STOPS.lastIndex)]
+                                val s = SPEED_STOPS[(holdStart + steps).coerceIn(0, SPEED_STOPS.lastIndex)]
                                 if (abs(dx) > 12.dp.toPx()) holdDragged = true
                                 if (s != holdSpeed) {
                                     holdSpeed = s
@@ -473,7 +480,7 @@ fun PlayerScreen(repo: TdRepo, queue: List<VideoItem>, startIndex: Int, onClose:
                                 val dur = exo.duration.coerceAtLeast(0L)
                                 var dx = over.x
                                 fun preview() {
-                                    val delta = (dx / w * 90_000f).toLong()
+                                    val delta = (dx / w * swipeMs).toLong()
                                     val target = (startPos + delta).coerceIn(0L, if (dur > 0) dur else Long.MAX_VALUE)
                                     val sign = if (delta >= 0) "+" else "−"
                                     showHud("${clockText(target)} / ${clockText(dur)}  ($sign${abs(delta) / 1000}s)")
@@ -484,7 +491,7 @@ fun PlayerScreen(repo: TdRepo, queue: List<VideoItem>, startIndex: Int, onClose:
                                     preview()
                                     change.consume()
                                 }
-                                val delta = (dx / w * 90_000f).toLong()
+                                val delta = (dx / w * swipeMs).toLong()
                                 exo.seekTo((startPos + delta).coerceIn(0L, if (dur > 0) dur else Long.MAX_VALUE))
                             } else if (down.position.x < w / 2f) {
                                 var b = currentBrightness()
@@ -703,7 +710,7 @@ fun PlayerScreen(repo: TdRepo, queue: List<VideoItem>, startIndex: Int, onClose:
                         }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Pill("+85") { seekBy(85_000) }
+                        Pill("+$skipSec") { seekBy(skipSec * 1000L) }
                         Pill("${speedLabel(speed)}x") { dialog = DIALOG_SPEED }
                     }
                 }

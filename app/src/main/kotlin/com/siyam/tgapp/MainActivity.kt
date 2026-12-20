@@ -19,7 +19,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val layout by vm.layout.collectAsStateWithLifecycle()
-            AppTheme(layout.accent, layout.amoled) {
+            AppTheme(layout.accent, layout.amoled, layout.accentHex, layout.fontScale) {
                 Surface(Modifier.fillMaxSize()) { App(vm) }
             }
         }

@@ -14,11 +14,24 @@ val ACCENTS = listOf(
     AccentPreset("Purple", Color(0xFFC39BFF), Color(0xFF4A2A8C)),
     AccentPreset("Orange", Color(0xFFFFA45C), Color(0xFF8C4A1B)),
     AccentPreset("Pink", Color(0xFFFF8AC4), Color(0xFF8C1B5A)),
+    AccentPreset("Teal", Color(0xFF4FD8D0), Color(0xFF176B66)),
+    AccentPreset("Yellow", Color(0xFFFFD75E), Color(0xFF7A6210)),
+    AccentPreset("Lime", Color(0xFFB5E65A), Color(0xFF4A6B14)),
+    AccentPreset("Rose", Color(0xFFFF6F91), Color(0xFF7A1F3A)),
+    AccentPreset("Sky", Color(0xFF6FD3FF), Color(0xFF14587A)),
+    AccentPreset("Silver", Color(0xFFD0D4DC), Color(0xFF454A55)),
 )
 
+fun parseHex(hex: String): Color? = runCatching {
+    val h = hex.trim().let { if (it.startsWith("#")) it else "#$it" }
+    Color(android.graphics.Color.parseColor(h))
+}.getOrNull()
+
 @Composable
-fun AppTheme(accent: Int, amoled: Boolean, content: @Composable () -> Unit) {
-    val a = ACCENTS[accent.coerceIn(0, ACCENTS.lastIndex)]
+fun AppTheme(accent: Int, amoled: Boolean, accentHex: String, fontScale: Float, content: @Composable () -> Unit) {
+    val preset = ACCENTS[accent.coerceIn(0, ACCENTS.lastIndex)]
+    val custom = parseHex(accentHex)
+    val a = if (custom != null) AccentPreset("Custom", custom, androidx.compose.ui.graphics.lerp(custom, Color.Black, 0.6f)) else preset
     val bg = if (amoled) Color.Black else Color(0xFF0E1013)
     val scheme = darkColorScheme(
         primary = a.primary,
@@ -35,5 +48,10 @@ fun AppTheme(accent: Int, amoled: Boolean, content: @Composable () -> Unit) {
         onSurfaceVariant = Color(0xFFA9AEB8),
         error = Color(0xFFFFB4AB),
     )
-    MaterialTheme(colorScheme = scheme, content = content)
+    val d = androidx.compose.ui.platform.LocalDensity.current
+    androidx.compose.runtime.CompositionLocalProvider(
+        androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(d.density, d.fontScale * fontScale),
+    ) {
+        MaterialTheme(colorScheme = scheme, content = content)
+    }
 }

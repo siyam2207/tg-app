@@ -2,6 +2,10 @@ package com.siyam.tgapp
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.border
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -236,32 +240,69 @@ private fun SettingsScreen(vm: AppVm, done: () -> Unit) {
     val current by vm.mainChatTitle.collectAsStateWithLifecycle()
     val busy by vm.busy.collectAsStateWithLifecycle()
     val keep by vm.keepCache.collectAsStateWithLifecycle()
+    val layout by vm.layout.collectAsStateWithLifecycle()
+    val prefs = vm.prefs
+
+    var seek by remember { mutableIntStateOf(prefs.getInt("pl_seek", 10)) }
+    var skip by remember { mutableIntStateOf(prefs.getInt("pl_skip", 85)) }
+    var swipe by remember { mutableIntStateOf(prefs.getInt("pl_swipe", 90)) }
+    var hide by remember { mutableIntStateOf(prefs.getInt("pl_hide", 4)) }
+    var hold by remember { mutableStateOf(prefs.getFloat("pl_hold", 2f)) }
+    var defSpeed by remember { mutableStateOf(prefs.getFloat("pl_speed", 1f)) }
+    var autoNext by remember { mutableStateOf(prefs.getBoolean("pl_autonext", true)) }
+    var resume by remember { mutableStateOf(prefs.getBoolean("pl_resume", true)) }
+    var hex by remember { mutableStateOf(layout.accentHex) }
+    val stops = listOf(0.25f, 0.5f, 1f, 1.5f, 2f, 2.5f, 3f, 3.5f, 4f)
+
+    @Composable
+    fun Head(text: String) {
+        Text(
+            text,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 6.dp),
+        )
+    }
+
+    @Composable
+    fun Toggle(label: String, sub: String?, on: Boolean, onChange: (Boolean) -> Unit) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(label)
+                if (sub != null) Text(sub, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(checked = on, onCheckedChange = onChange)
+        }
+    }
+
+    @Composable
+    fun Pick(label: String, value: String, options: List<String>, selected: Int, onPick: (Int) -> Unit) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+            Row {
+                Text(label, Modifier.weight(1f))
+                Text(value, color = MaterialTheme.colorScheme.primary, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+            }
+            Row(
+                Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                options.forEachIndexed { i, o ->
+                    androidx.compose.material3.FilterChip(selected = i == selected, onClick = { onPick(i) }, label = { Text(o) })
+                }
+            }
+        }
+    }
 
     Column(Modifier.fillMaxSize()) {
         TopAppBar(title = { Text("Settings") })
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth()) else Spacer(Modifier.height(4.dp))
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("Main channel", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-            Text(current.ifBlank { "Not set" }, style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.height(8.dp))
-            Button(onClick = { vm.loadChatList() }) { Text("Choose from my chats") }
-            Spacer(Modifier.height(16.dp))
-            Text("Storage", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Keep videos after watching")
-                    Text(
-                        "Off: each video is deleted from your phone when you leave it.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(checked = keep, onCheckedChange = { vm.setKeepCache(it) })
-            }
-            TextButton(onClick = { vm.clearCache() }) { Text("Clear downloaded videos now") }
-        }
-        HorizontalDivider()
         LazyColumn(Modifier.fillMaxSize()) {
+            item {
+                Head("Main channel")
+                Text(current.ifBlank { "Not set" }, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 16.dp))
+                Button(onClick = { vm.loadChatList() }, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) { Text("Choose from my chats") }
+                if (chats.isNotEmpty()) Text("Tap a chat below to use it", modifier = Modifier.padding(horizontal = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             items(chats) { (id, name) ->
                 Text(
                     name,
@@ -272,6 +313,82 @@ private fun SettingsScreen(vm: AppVm, done: () -> Unit) {
                         .clickable { vm.pickChat(id, name); done() }
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                 )
+            }
+            item {
+                Head("Appearance")
+                Text("Accent colour", modifier = Modifier.padding(horizontal = 16.dp))
+                Row(
+                    Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    ACCENTS.forEachIndexed { i, a ->
+                        Box(
+                            Modifier
+                                .size(38.dp)
+                                .clip(androidx.compose.foundation.shape.CircleShape)
+                                .background(a.primary)
+                                .then(
+                                    if (i == layout.accent && layout.accentHex.isBlank()) {
+                                        Modifier.border(3.dp, Color.White, androidx.compose.foundation.shape.CircleShape)
+                                    } else {
+                                        Modifier
+                                    },
+                                )
+                                .clickable { hex = ""; vm.setLayout(layout.copy(accent = i, accentHex = "")) },
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = hex,
+                    onValueChange = { hex = it; if (parseHex(it) != null || it.isBlank()) vm.setLayout(layout.copy(accentHex = it.trim())) },
+                    label = { Text("Custom colour (e.g. #FF5722)") },
+                    singleLine = true,
+                    isError = hex.isNotBlank() && parseHex(hex) == null,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                )
+                Toggle("Pure black background", "Saves battery on AMOLED screens", layout.amoled) { vm.setLayout(layout.copy(amoled = it)) }
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
+                    Row {
+                        Text("Text size", Modifier.weight(1f))
+                        Text("${(layout.fontScale * 100).toInt()}%", color = MaterialTheme.colorScheme.primary)
+                    }
+                    androidx.compose.material3.Slider(
+                        value = layout.fontScale,
+                        onValueChange = { vm.setLayout(layout.copy(fontScale = (it * 20).toInt() / 20f)) },
+                        valueRange = 0.8f..1.4f,
+                    )
+                }
+
+                Head("Player")
+                Pick("Double-tap skip", "${seek}s", listOf("5s", "10s", "15s", "30s"), listOf(5, 10, 15, 30).indexOf(seek)) {
+                    seek = listOf(5, 10, 15, 30)[it]; prefs.edit().putInt("pl_seek", seek).apply()
+                }
+                Pick("Skip button", "+${skip}s", listOf("+30", "+60", "+85", "+90", "+120"), listOf(30, 60, 85, 90, 120).indexOf(skip)) {
+                    skip = listOf(30, 60, 85, 90, 120)[it]; prefs.edit().putInt("pl_skip", skip).apply()
+                }
+                Pick("Swipe-to-seek (per screen width)", "${swipe}s", listOf("30s", "60s", "90s", "120s", "180s"), listOf(30, 60, 90, 120, 180).indexOf(swipe)) {
+                    swipe = listOf(30, 60, 90, 120, 180)[it]; prefs.edit().putInt("pl_swipe", swipe).apply()
+                }
+                Pick("Controls hide after", "${hide}s", listOf("2s", "3s", "4s", "6s", "10s"), listOf(2, 3, 4, 6, 10).indexOf(hide)) {
+                    hide = listOf(2, 3, 4, 6, 10)[it]; prefs.edit().putInt("pl_hide", hide).apply()
+                }
+                Pick("Hold speed starts at", "${hold}x", stops.map { "${it}x" }, stops.indexOf(hold)) {
+                    hold = stops[it]; prefs.edit().putFloat("pl_hold", hold).apply()
+                }
+                Pick("Default speed", "${defSpeed}x", stops.map { "${it}x" }, stops.indexOf(defSpeed)) {
+                    defSpeed = stops[it]; prefs.edit().putFloat("pl_speed", defSpeed).apply()
+                }
+                Toggle("Play next episode automatically", null, autoNext) { autoNext = it; prefs.edit().putBoolean("pl_autonext", it).apply() }
+                Toggle("Resume where you stopped", null, resume) { resume = it; prefs.edit().putBoolean("pl_resume", it).apply() }
+
+                Head("Storage")
+                Toggle("Keep videos after watching", "Off: each video is deleted from your phone when you leave it.", keep) { vm.setKeepCache(it) }
+                TextButton(onClick = { vm.clearCache() }, modifier = Modifier.padding(horizontal = 8.dp)) { Text("Clear downloaded videos now") }
+                TextButton(
+                    onClick = { prefs.edit().remove("plays").remove("hist").apply() },
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                ) { Text("Clear watch history and stats") }
+                Spacer(Modifier.height(24.dp))
             }
         }
     }

@@ -55,6 +55,16 @@ class AppVm(app: Application) : AndroidViewModel(app) {
         persistCategories()
     }
 
+    fun moveCategory(id: String, delta: Int) {
+        val l = _categories.value.toMutableList()
+        val i = l.indexOfFirst { it.id == id }
+        val j = i + delta
+        if (i < 0 || j < 0 || j >= l.size) return
+        l.add(j, l.removeAt(i))
+        _categories.value = l
+        persistCategories()
+    }
+
     fun deleteCategory(id: String) {
         _categories.value.firstOrNull { it.id == id }?.photo?.let { File(it).delete() }
         _categories.value = _categories.value.filter { it.id != id }

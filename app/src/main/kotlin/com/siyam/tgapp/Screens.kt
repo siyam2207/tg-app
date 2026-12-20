@@ -173,6 +173,7 @@ private fun SeriesScreen(
     onPlay: (List<VideoItem>, Int) -> Unit,
 ) {
     BackHandler(onBack = onBack)
+    val layout by vm.layout.collectAsStateWithLifecycle()
     Scaffold(
         topBar = {
             TopAppBar(
@@ -207,8 +208,9 @@ private fun SeriesScreen(
                 }
                 HorizontalDivider()
             }
-            items(eps.indices.toList(), key = { eps[it].messageId }) { i ->
-                EpisodeRow(vm.repo, eps[i]) { onPlay(eps, i) }
+            val shownEps = if (layout.epOrder == 1) eps.reversed() else eps
+            items(shownEps, key = { it.messageId }) { ep ->
+                EpisodeRow(vm.repo, ep, layout.epThumbs) { onPlay(eps, eps.indexOf(ep)) }
             }
         }
     }

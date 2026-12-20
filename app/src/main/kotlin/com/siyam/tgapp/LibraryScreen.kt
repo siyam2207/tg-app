@@ -62,6 +62,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -152,21 +153,37 @@ fun LibraryScreen(vm: AppVm, onOpen: (String) -> Unit, goSettings: () -> Unit) {
         // ---- category circles -------------------------------------------------
         if (layout.showCategories) {
             val size = circleSize(layout.catSize)
+            val shape: Shape = if (layout.catShape == 1) RoundedCornerShape(size / 4) else CircleShape
+            val visibleCats = if (layout.hideEmptyCats) {
+                cats.filter { c -> lib.values.any { eps -> eps.any { c.matches(it) } } }
+            } else {
+                cats
+            }
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                item {
-                    CategoryCircle("All", null, size, selectedCat == null, onClick = { selectedCat = null }, onLong = null)
+                if (layout.showAllChip) {
+                    item {
+                        CategoryCircle(
+                            "All", null, size, shape, layout.showCatLabels, selectedCat == null,
+                            onClick = { selectedCat = null }, onLong = null,
+                        )
+                    }
                 }
-                items(cats, key = { it.id }) { c ->
+                items(visibleCats, key = { it.id }) { c ->
+                    val label = if (layout.showCatCount) {
+                        "${c.name} (${lib.values.sumOf { eps -> eps.count { c.matches(it) } }})"
+                    } else {
+                        c.name
+                    }
                     CategoryCircle(
-                        c.name, c.photo, size, selectedCat == c.id,
+                        label, c.photo, size, shape, layout.showCatLabels, selectedCat == c.id,
                         onClick = { selectedCat = if (selectedCat == c.id) null else c.id },
                         onLong = { editing = c },
                     )
                 }
-                item { AddCircle(size) { adding = true } }
+                item { AddCircle(size, shape, layout.showCatLabels) { adding = true } }
             }
         }
 
@@ -205,11 +222,21 @@ fun LibraryScreen(vm: AppVm, onOpen: (String) -> Unit, goSettings: () -> Unit) {
             } else {
                 GridCells.Fixed(layout.columns)
             }
+            val gap = when (layout.spacing) {
+                0 -> 6.dp
+                2 -> 16.dp
+                else -> 10.dp
+            }
+            val radius = when (layout.cornerRadius) {
+                0 -> 4.dp
+                2 -> 20.dp
+                else -> 10.dp
+            }
             LazyVerticalGrid(
                 columns = cells,
-                contentPadding = PaddingValues(12.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                contentPadding = PaddingValues(gap + 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(gap),
+                verticalArrangement = Arrangement.spacedBy(gap),
                 modifier = Modifier.fillMaxSize(),
             ) {
                 gridItems(shown, key = { it.first }) { (name, eps) ->
@@ -217,6 +244,8 @@ fun LibraryScreen(vm: AppVm, onOpen: (String) -> Unit, goSettings: () -> Unit) {
                         vm.repo, name, eps,
                         aspect = if (layout.style == 1) 16f / 9f else 2f / 3f,
                         showBadge = layout.showBadge,
+                        radius = radius,
+                        titleMode = layout.titleMode,
                     ) { onOpen(name) }
                 }
             }
@@ -230,6 +259,7 @@ fun LibraryScreen(vm: AppVm, onOpen: (String) -> Unit, goSettings: () -> Unit) {
             onDismiss = { adding = false },
             onSave = { vm.saveCategory(it); adding = false },
             onDelete = null,
+            onMove = null,
             copyPhoto = { vm.copyPhoto(it) },
         )
     }
@@ -243,6 +273,7 @@ fun LibraryScreen(vm: AppVm, onOpen: (String) -> Unit, goSettings: () -> Unit) {
                 if (selectedCat == c.id) selectedCat = null
                 editing = null
             },
+            onMove = { delta -> vm.moveCategory(c.id, delta) },
             copyPhoto = { vm.copyPhoto(it) },
         )
     }
@@ -258,6 +289,8 @@ private fun CategoryCircle(
     name: String,
     photo: String?,
     size: Dp,
+    shape: Shape,
+    showLabel: Boolean,
     selected: Boolean,
     onClick: () -> Unit,
     onLong: (() -> Unit)?,
@@ -275,9 +308,9 @@ private fun CategoryCircle(
         Box(
             Modifier
                 .size(size)
-                .clip(CircleShape)
+                .clip(shape)
                 .background(MaterialTheme.colorScheme.surfaceVariant)
-                .then(if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, CircleShape) else Modifier),
+                .then(if (selected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, shape) else Modifier),
             contentAlignment = Alignment.Center,
         ) {
             if (photo != null) {
@@ -296,30 +329,34 @@ private fun CategoryCircle(
                 )
             }
         }
-        Spacer(Modifier.height(4.dp))
-        Text(
-            name,
-            fontSize = 12.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-        )
+        if (showLabel) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                name,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            )
+        }
     }
 }
 
 @Composable
-private fun AddCircle(size: Dp, onClick: () -> Unit) {
+private fun AddCircle(size: Dp, shape: Shape, showLabel: Boolean, onClick: () -> Unit) {
     Column(Modifier.width(size + 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(
             Modifier
                 .size(size)
-                .clip(CircleShape)
-                .border(1.5.dp, MaterialTheme.colorScheme.onSurfaceVariant, CircleShape)
+                .clip(shape)
+                .border(1.5.dp, MaterialTheme.colorScheme.onSurfaceVariant, shape)
                 .clickable(onClick = onClick),
             contentAlignment = Alignment.Center,
         ) { Text("+", fontSize = (size.value / 2f).sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        Spacer(Modifier.height(4.dp))
-        Text("Add", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (showLabel) {
+            Spacer(Modifier.height(4.dp))
+            Text("Add", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
     }
 }
 
@@ -329,6 +366,7 @@ private fun CategoryDialog(
     onDismiss: () -> Unit,
     onSave: (Category) -> Unit,
     onDelete: (() -> Unit)?,
+    onMove: ((Int) -> Unit)?,
     copyPhoto: (Uri) -> String?,
 ) {
     var name by remember { mutableStateOf(initial?.name ?: "") }
@@ -376,6 +414,12 @@ private fun CategoryDialog(
                     Spacer(Modifier.width(12.dp))
                     TextButton(onClick = { pick() }) { Text(if (photo == null) "Choose photo" else "Change photo") }
                 }
+                onMove?.let { move ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(onClick = { move(-1) }) { Text("◀ Move left") }
+                        TextButton(onClick = { move(1) }) { Text("Move right ▶") }
+                    }
+                }
                 OutlinedTextField(
                     name, { name = it },
                     label = { Text("Name") },
@@ -420,43 +464,110 @@ private fun <T> OptionRow(label: String, options: List<Pair<String, T>>, selecte
 }
 
 @Composable
+private fun SectionTitle(text: String) {
+    Column {
+        androidx.compose.material3.HorizontalDivider()
+        Spacer(Modifier.height(10.dp))
+        Text(text, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+    }
+}
+
+@Composable
+private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f))
+        Switch(checked, onChange)
+    }
+}
+
+@Composable
 private fun DisplayDialog(layout: LibraryLayout, onChange: (LibraryLayout) -> Unit, onDismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Library display") },
+        dismissButton = { TextButton(onClick = { onChange(LibraryLayout()) }) { Text("Reset") } },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Done") } },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                OptionRow(
-                    "Style",
-                    listOf("Poster" to 0, "Wide" to 1, "List" to 2),
-                    layout.style,
-                ) { onChange(layout.copy(style = it)) }
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                SectionTitle("Grid")
+                OptionRow("Style", listOf("Poster" to 0, "Wide" to 1, "List" to 2), layout.style) {
+                    onChange(layout.copy(style = it))
+                }
                 if (layout.style != 2) {
                     OptionRow(
                         "Columns",
                         listOf("Auto" to 0, "2" to 2, "3" to 3, "4" to 4, "5" to 5),
                         layout.columns,
                     ) { onChange(layout.copy(columns = it)) }
+                    OptionRow("Spacing", listOf("Compact" to 0, "Normal" to 1, "Roomy" to 2), layout.spacing) {
+                        onChange(layout.copy(spacing = it))
+                    }
                 }
-                OptionRow(
-                    "Sort by",
-                    listOf("A–Z" to 0, "Most videos" to 1, "Newest" to 2),
-                    layout.sort,
-                ) { onChange(layout.copy(sort = it)) }
-                OptionRow(
-                    "Category circles",
-                    listOf("Small" to 0, "Medium" to 1, "Large" to 2),
-                    layout.catSize,
-                ) { onChange(layout.copy(catSize = it)) }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Show category row", Modifier.weight(1f))
-                    Switch(layout.showCategories, { onChange(layout.copy(showCategories = it)) })
+                OptionRow("Sort by", listOf("A–Z" to 0, "Most videos" to 1, "Newest" to 2), layout.sort) {
+                    onChange(layout.copy(sort = it))
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Show video count badge", Modifier.weight(1f))
-                    Switch(layout.showBadge, { onChange(layout.copy(showBadge = it)) })
+
+                SectionTitle("Cards")
+                if (layout.style != 2) {
+                    OptionRow(
+                        "Corners",
+                        listOf("Sharp" to 0, "Rounded" to 1, "Very round" to 2),
+                        layout.cornerRadius,
+                    ) { onChange(layout.copy(cornerRadius = it)) }
+                    OptionRow(
+                        "Title",
+                        listOf("On picture" to 0, "Below" to 1, "Hidden" to 2),
+                        layout.titleMode,
+                    ) { onChange(layout.copy(titleMode = it)) }
                 }
+                SwitchRow("Show video count badge", layout.showBadge) { onChange(layout.copy(showBadge = it)) }
+
+                SectionTitle("Categories")
+                SwitchRow("Show category row", layout.showCategories) { onChange(layout.copy(showCategories = it)) }
+                if (layout.showCategories) {
+                    OptionRow("Size", listOf("Small" to 0, "Medium" to 1, "Large" to 2), layout.catSize) {
+                        onChange(layout.copy(catSize = it))
+                    }
+                    OptionRow("Shape", listOf("Circle" to 0, "Rounded square" to 1), layout.catShape) {
+                        onChange(layout.copy(catShape = it))
+                    }
+                    SwitchRow("Show names", layout.showCatLabels) { onChange(layout.copy(showCatLabels = it)) }
+                    SwitchRow("Show video counts", layout.showCatCount) { onChange(layout.copy(showCatCount = it)) }
+                    SwitchRow("Show “All” circle", layout.showAllChip) { onChange(layout.copy(showAllChip = it)) }
+                    SwitchRow("Hide categories with no videos", layout.hideEmptyCats) {
+                        onChange(layout.copy(hideEmptyCats = it))
+                    }
+                }
+
+                SectionTitle("Episodes")
+                OptionRow("Order", listOf("First on top" to 0, "Latest on top" to 1), layout.epOrder) {
+                    onChange(layout.copy(epOrder = it))
+                }
+                SwitchRow("Show thumbnails", layout.epThumbs) { onChange(layout.copy(epThumbs = it)) }
+
+                SectionTitle("Theme")
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Accent colour", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        ACCENTS.forEachIndexed { i, a ->
+                            Box(
+                                Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(a.primary)
+                                    .then(
+                                        if (i == layout.accent) {
+                                            Modifier.border(3.dp, Color.White, CircleShape)
+                                        } else {
+                                            Modifier
+                                        },
+                                    )
+                                    .clickable { onChange(layout.copy(accent = i)) },
+                            )
+                        }
+                    }
+                }
+                SwitchRow("Pure black background (AMOLED)", layout.amoled) { onChange(layout.copy(amoled = it)) }
             }
         },
     )

@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
@@ -58,48 +59,63 @@ fun SeriesCard(
     eps: List<VideoItem>,
     aspect: Float = 2f / 3f,
     showBadge: Boolean = true,
+    radius: Dp = 10.dp,
+    titleMode: Int = 0,
     onClick: () -> Unit,
 ) {
-    Box(
+    Column(
         Modifier
             .fillMaxWidth()
-            .aspectRatio(aspect)
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(radius))
             .clickable(onClick = onClick),
     ) {
-        TdImage(repo, seriesCover(eps), Modifier.fillMaxSize())
-        Box(
-            Modifier
-                .align(Alignment.BottomStart)
-                .fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xE6000000))))
-                .padding(8.dp, 28.dp, 8.dp, 8.dp),
-        ) {
-            Text(
-                name,
-                color = Color.White,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 13.sp,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
+        Box(Modifier.fillMaxWidth().aspectRatio(aspect).clip(RoundedCornerShape(radius))) {
+            TdImage(repo, seriesCover(eps), Modifier.fillMaxSize())
+            if (titleMode == 0) {
+                Box(
+                    Modifier
+                        .align(Alignment.BottomStart)
+                        .fillMaxWidth()
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xE6000000))))
+                        .padding(8.dp, 28.dp, 8.dp, 8.dp),
+                ) {
+                    Text(
+                        name,
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (showBadge) Text(
+                "${eps.size}",
+                color = MaterialTheme.colorScheme.onPrimary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(6.dp)
+                    .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(6.dp))
+                    .padding(horizontal = 6.dp, vertical = 2.dp),
             )
         }
-        if (showBadge) Text(
-            "${eps.size}",
-            color = MaterialTheme.colorScheme.onPrimary,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(6.dp)
-                .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(6.dp))
-                .padding(horizontal = 6.dp, vertical = 2.dp),
-        )
+        if (titleMode == 1) {
+            Text(
+                name,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 2.dp, vertical = 4.dp),
+            )
+        }
     }
 }
 
 @Composable
-fun EpisodeRow(repo: TdRepo, ep: VideoItem, onClick: () -> Unit) {
+fun EpisodeRow(repo: TdRepo, ep: VideoItem, showThumb: Boolean = true, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -107,8 +123,10 @@ fun EpisodeRow(repo: TdRepo, ep: VideoItem, onClick: () -> Unit) {
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        TdImage(repo, ep.thumbFileId, Modifier.width(120.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)))
-        Spacer(Modifier.width(12.dp))
+        if (showThumb) {
+            TdImage(repo, ep.thumbFileId, Modifier.width(120.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)))
+            Spacer(Modifier.width(12.dp))
+        }
         Column(Modifier.weight(1f)) {
             Text(ep.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontSize = 15.sp)
             val meta = listOfNotNull(

@@ -2,6 +2,13 @@ package com.siyam.tgapp
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.blur
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.border
@@ -157,7 +164,7 @@ private fun Home(vm: AppVm, onPlay: (List<VideoItem>, Int) -> Unit) {
 
     Scaffold(
         bottomBar = {
-            NavigationBar {
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 0.dp) {
                 NavigationBarItem(selected = tab == 0, onClick = { tab = 0 }, icon = { Icon(Icons.Filled.Home, null) }, label = { Text("Browse") })
                 NavigationBarItem(selected = tab == 1, onClick = { tab = 1 }, icon = { Icon(Icons.AutoMirrored.Filled.List, null) }, label = { Text("Library") })
                 NavigationBarItem(selected = tab == 2, onClick = { tab = 2 }, icon = { Icon(Icons.Filled.Settings, null) }, label = { Text("Settings") })
@@ -174,7 +181,6 @@ private fun Home(vm: AppVm, onPlay: (List<VideoItem>, Int) -> Unit) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SeriesScreen(
     vm: AppVm,
@@ -186,50 +192,98 @@ private fun SeriesScreen(
     BackHandler(onBack = onBack)
     val layout by vm.layout.collectAsStateWithLifecycle()
     val favs by vm.favorites.collectAsStateWithLifecycle()
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
-                actions = {
+    val prefs = vm.prefs
+    val cover = seriesCover(eps)
+    val isFav = name in favs
+
+    // where to continue: the most recently watched episode of this series, if any
+    val lastIdx = remember(eps) {
+        val ids = Stats.history(prefs).map { it.msg }
+        ids.firstNotNullOfOrNull { m -> eps.indexOfFirst { it.messageId == m }.takeIf { it >= 0 } }
+    }
+    val bg = MaterialTheme.colorScheme.background
+
+    LazyColumn(Modifier.fillMaxSize()) {
+        item {
+            Box(Modifier.fillMaxWidth().height(330.dp)) {
+                TdImage(
+                    vm.repo, cover,
+                    Modifier.fillMaxSize().graphicsLayer { scaleX = 1.3f; scaleY = 1.3f; alpha = 0.55f }.blur(28.dp),
+                )
+                Box(
+                    Modifier.fillMaxSize().background(
+                        Brush.verticalGradient(listOf(Color(0x66000000), Color.Transparent, bg)),
+                    ),
+                )
+                Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 4.dp, vertical = 4.dp)) {
+                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = Color.White) }
+                    Spacer(Modifier.weight(1f))
                     IconButton(onClick = { vm.toggleFavorite(name) }) {
-                        Icon(if (name in favs) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder, "Favorite")
-                    }
-                },
-            )
-        },
-    ) { pad ->
-        LazyColumn(Modifier.padding(pad).fillMaxSize()) {
-            item {
-                Row(Modifier.padding(16.dp)) {
-                    TdImage(
-                        vm.repo,
-                        seriesCover(eps),
-                        Modifier.width(110.dp).height(165.dp).clip(RoundedCornerShape(10.dp)),
-                    )
-                    Spacer(Modifier.width(16.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(name, style = MaterialTheme.typography.titleLarge, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            "${eps.size} episodes",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        Icon(
+                            if (isFav) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+                            "Favorite",
+                            tint = if (isFav) MaterialTheme.colorScheme.primary else Color.White,
                         )
-                        Spacer(Modifier.height(16.dp))
-                        Button(onClick = { if (eps.isNotEmpty()) onPlay(eps, 0) }) {
-                            Icon(Icons.Filled.PlayArrow, null)
-                            Spacer(Modifier.width(6.dp))
-                            Text("Start watching")
-                        }
                     }
                 }
-                HorizontalDivider()
-            }
-            val shownEps = if (layout.epOrder == 1) eps.reversed() else eps
-            items(shownEps, key = { it.messageId }) { ep ->
-                EpisodeRow(vm.repo, ep, layout.epThumbs) { onPlay(eps, eps.indexOf(ep)) }
+                Row(Modifier.align(Alignment.BottomStart).padding(start = 16.dp, end = 16.dp, bottom = 8.dp), verticalAlignment = Alignment.Bottom) {
+                    TdImage(
+                        vm.repo, cover,
+                        Modifier.width(118.dp).height(177.dp).shadow(12.dp, RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp)),
+                    )
+                    Spacer(Modifier.width(16.dp))
+                    Column(Modifier.weight(1f).padding(bottom = 6.dp)) {
+                        Text(
+                            name,
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            lineHeight = 28.sp,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        val totalMin = eps.sumOf { it.durationSec } / 60
+                        Text(
+                            "${eps.size} videos" + if (totalMin > 0) "  ·  ${totalMin / 60}h ${totalMin % 60}m" else "",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            fontSize = 13.sp,
+                        )
+                    }
+                }
             }
         }
+        item {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Button(
+                    onClick = { if (eps.isNotEmpty()) onPlay(eps, lastIdx ?: 0) },
+                    modifier = Modifier.weight(1f).height(52.dp),
+                    shape = RoundedCornerShape(16.dp),
+                ) {
+                    Icon(Icons.Filled.PlayArrow, null)
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        if (lastIdx != null) "Continue" else "Start watching",
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                    )
+                }
+                androidx.compose.material3.FilledTonalButton(
+                    onClick = { if (eps.isNotEmpty()) onPlay(eps, eps.indices.random()) },
+                    modifier = Modifier.height(52.dp),
+                    shape = RoundedCornerShape(16.dp),
+                ) { Text("Random") }
+            }
+        }
+        val shownEps = if (layout.epOrder == 1) eps.reversed() else eps
+        items(shownEps, key = { it.messageId }) { ep ->
+            val pos = prefs.getLong("pos_${ep.chatId}_${ep.messageId}", 0L)
+            val progress = if (pos > 0 && ep.durationSec > 0) (pos / 1000f / ep.durationSec).coerceIn(0f, 1f) else 0f
+            EpisodeRow(vm.repo, ep, layout.epThumbs, progress) { onPlay(eps, eps.indexOf(ep)) }
+        }
+        item { Spacer(Modifier.height(24.dp)) }
     }
 }
 

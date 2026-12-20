@@ -11,7 +11,12 @@ import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.annotation.DrawableRes
 import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -93,7 +98,9 @@ import kotlin.math.ceil
 import kotlin.math.roundToInt
 
 private val Accent = Color(0xFF7AAEFF)
-private val Panel = Color(0xCC202124)
+private val Panel = Color(0xDD14161A)
+private val Glass = Color(0x40FFFFFF)
+private val GlassBorder = Color(0x33FFFFFF)
 
 private const val DIALOG_SPEED = -1
 
@@ -151,10 +158,11 @@ private fun Pill(text: String, onClick: () -> Unit) {
     Box(
         Modifier
             .clip(RoundedCornerShape(50))
-            .background(Color(0x33FFFFFF))
+            .background(Glass)
+            .border(1.dp, GlassBorder, RoundedCornerShape(50))
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 7.dp),
-    ) { Text(text, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold) }
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+    ) { Text(text, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold) }
 }
 
 /** The speed meter shown while holding and dragging: one segment per speed stop. */
@@ -603,7 +611,13 @@ fun PlayerScreen(repo: TdRepo, queue: List<VideoItem>, startIndex: Int, onClose:
                     contentAlignment = Alignment.Center,
                 ) { Ic(R.drawable.ic_lock_open, 26.dp) }
             }
-        } else if (showControls) {
+        }
+        AnimatedVisibility(
+            visible = !locked && showControls,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(220)),
+        ) {
+        Box(Modifier.fillMaxSize()) {
             // ---- top bar ------------------------------------------------------
             Row(
                 Modifier
@@ -620,13 +634,13 @@ fun PlayerScreen(repo: TdRepo, queue: List<VideoItem>, startIndex: Int, onClose:
                     Text(
                         item.title,
                         color = Color.White,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        item.series,
+                        (if (queue.size > 1) "${index + 1}/${queue.size} · " else "") + item.series,
                         color = Color(0xB3FFFFFF),
                         fontSize = 12.sp,
                         maxLines = 1,
@@ -640,19 +654,38 @@ fun PlayerScreen(repo: TdRepo, queue: List<VideoItem>, startIndex: Int, onClose:
             // ---- centre: prev | play/pause | next ------------------------------
             Row(
                 Modifier.align(Alignment.Center),
-                horizontalArrangement = Arrangement.spacedBy(36.dp),
+                horizontalArrangement = Arrangement.spacedBy(30.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconBtn(R.drawable.ic_skip_prev, enabled = index > 0, size = 34.dp) { goPrev() }
                 Box(
                     Modifier
-                        .size(76.dp)
+                        .size(54.dp)
                         .clip(CircleShape)
-                        .background(Color(0x33FFFFFF))
+                        .background(Glass)
+                        .border(1.dp, GlassBorder, CircleShape)
+                        .alpha(if (index > 0) 1f else 0.35f)
+                        .clickable(enabled = index > 0) { goPrev() },
+                    contentAlignment = Alignment.Center,
+                ) { Ic(R.drawable.ic_skip_prev, 30.dp) }
+                Box(
+                    Modifier
+                        .size(84.dp)
+                        .clip(CircleShape)
+                        .background(Glass)
+                        .border(1.5.dp, Color(0x66FFFFFF), CircleShape)
                         .clickable { togglePlay() },
                     contentAlignment = Alignment.Center,
-                ) { Ic(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play, 44.dp) }
-                IconBtn(R.drawable.ic_skip_next, enabled = index < queue.lastIndex, size = 34.dp) { goNext() }
+                ) { Ic(if (isPlaying) R.drawable.ic_pause else R.drawable.ic_play, 48.dp) }
+                Box(
+                    Modifier
+                        .size(54.dp)
+                        .clip(CircleShape)
+                        .background(Glass)
+                        .border(1.dp, GlassBorder, CircleShape)
+                        .alpha(if (index < queue.lastIndex) 1f else 0.35f)
+                        .clickable(enabled = index < queue.lastIndex) { goNext() },
+                    contentAlignment = Alignment.Center,
+                ) { Ic(R.drawable.ic_skip_next, 30.dp) }
             }
 
             // ---- bottom bar ----------------------------------------------------
@@ -665,7 +698,7 @@ fun PlayerScreen(repo: TdRepo, queue: List<VideoItem>, startIndex: Int, onClose:
                     .padding(top = 8.dp, bottom = 4.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(clockText(positionMs.toLong()), color = Color.White, fontSize = 13.sp)
+                    Text(clockText(positionMs.toLong()), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     Slider(
                         value = positionMs,
                         valueRange = 0f..maxOf(durationMs, 1f),
@@ -676,6 +709,14 @@ fun PlayerScreen(repo: TdRepo, queue: List<VideoItem>, startIndex: Int, onClose:
                             activeTrackColor = Accent,
                             inactiveTrackColor = Color(0x55FFFFFF),
                         ),
+                        thumb = {
+                            Box(
+                                Modifier
+                                    .size(if (dragging) 22.dp else 16.dp)
+                                    .clip(CircleShape)
+                                    .background(Accent),
+                            )
+                        },
                         modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
                     )
                     Text(
@@ -716,6 +757,7 @@ fun PlayerScreen(repo: TdRepo, queue: List<VideoItem>, startIndex: Int, onClose:
                 }
             }
         }
+        }
     }
 
     // ---- dialogs ------------------------------------------------------------
@@ -738,9 +780,11 @@ fun PlayerScreen(repo: TdRepo, queue: List<VideoItem>, startIndex: Int, onClose:
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             for (s in SPEED_STOPS) {
-                                TextButton(onClick = { setSpeed(s) }) {
-                                    Text("${speedLabel(s)}x", color = if (speed == s) Accent else Color.Unspecified)
-                                }
+                                androidx.compose.material3.FilterChip(
+                                    selected = speed == s,
+                                    onClick = { setSpeed(s) },
+                                    label = { Text("${speedLabel(s)}x") },
+                                )
                             }
                         }
                     }

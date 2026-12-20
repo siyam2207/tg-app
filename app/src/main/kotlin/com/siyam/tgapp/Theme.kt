@@ -4,6 +4,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 
 class AccentPreset(val name: String, val primary: Color, val container: Color)
 
@@ -45,6 +46,10 @@ fun AppTheme(accent: Int, amoled: Boolean, accentHex: String, fontScale: Float, 
         surface = bg,
         onSurface = Color(0xFFE3E5EA),
         surfaceVariant = if (amoled) Color(0xFF16181C) else Color(0xFF1C2027),
+        surfaceContainer = if (amoled) Color(0xFF0D0E10) else Color(0xFF14171C),
+        surfaceContainerHigh = if (amoled) Color(0xFF16181C) else Color(0xFF1B1F26),
+        surfaceContainerHighest = if (amoled) Color(0xFF1D2025) else Color(0xFF232832),
+        outlineVariant = Color(0xFF2B303A),
         onSurfaceVariant = Color(0xFFA9AEB8),
         error = Color(0xFFFFB4AB),
     )
@@ -52,6 +57,23 @@ fun AppTheme(accent: Int, amoled: Boolean, accentHex: String, fontScale: Float, 
     androidx.compose.runtime.CompositionLocalProvider(
         androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(d.density, d.fontScale * fontScale),
     ) {
-        MaterialTheme(colorScheme = scheme, content = content)
+        MaterialTheme(colorScheme = scheme, typography = AppTypography, shapes = AppShapes, content = content)
     }
 }
+
+private val base = androidx.compose.material3.Typography()
+
+val AppTypography = androidx.compose.material3.Typography(
+    headlineMedium = base.headlineMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold),
+    titleLarge = base.titleLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
+    titleMedium = base.titleMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
+    labelLarge = base.labelLarge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
+)
+
+val AppShapes = androidx.compose.material3.Shapes(
+    extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
+    small = androidx.compose.foundation.shape.RoundedCornerShape(12.dp),
+    medium = androidx.compose.foundation.shape.RoundedCornerShape(16.dp),
+    large = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
+    extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(32.dp),
+)

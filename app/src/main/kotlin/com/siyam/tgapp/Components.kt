@@ -119,7 +119,7 @@ fun SeriesCard(
 }
 
 @Composable
-fun EpisodeRow(repo: TdRepo, ep: VideoItem, showThumb: Boolean = true, onClick: () -> Unit) {
+fun EpisodeRow(repo: TdRepo, ep: VideoItem, showThumb: Boolean = true, progress: Float = 0f, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -128,7 +128,29 @@ fun EpisodeRow(repo: TdRepo, ep: VideoItem, showThumb: Boolean = true, onClick: 
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (showThumb) {
-            TdImage(repo, ep.thumbFileId, Modifier.width(120.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)))
+            Box(Modifier.width(128.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp))) {
+                TdImage(repo, ep.thumbFileId, Modifier.fillMaxSize())
+                val dur = formatDuration(ep.durationSec)
+                if (dur.isNotBlank()) {
+                    Text(
+                        dur,
+                        color = Color.White,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(5.dp)
+                            .background(Color(0xB3000000), RoundedCornerShape(50))
+                            .padding(horizontal = 6.dp, vertical = 1.dp),
+                    )
+                }
+                if (progress > 0f) {
+                    androidx.compose.material3.LinearProgressIndicator(
+                        progress = { progress },
+                        modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+                    )
+                }
+            }
             Spacer(Modifier.width(12.dp))
         }
         Column(Modifier.weight(1f)) {

@@ -92,8 +92,8 @@ enum class ShowKind(val label: String) {
     AddedLately("Added lately"),
     NotWatched("Not watched yet"),
     Favorites("Favorites"),
-    Categories("Category circles"),
-    Category("Category videos"),
+    Categories("Channels"),
+    Category("A channel or category"),
 }
 
 enum class PartSort(val label: String) {
@@ -152,6 +152,7 @@ data class BrowsePart(
 fun newPart(kind: ShowKind, style: PartStyle = PartStyle.Row) = BrowsePart(UUID.randomUUID().toString(), kind, style = style)
 
 fun defaultParts(): List<BrowsePart> = listOf(
+    newPart(ShowKind.Categories).copy(title = "Channels", count = 30),
     newPart(ShowKind.Continue),
     newPart(ShowKind.Popular, PartStyle.Chart).copy(count = 5),
     newPart(ShowKind.Latest),
@@ -377,6 +378,8 @@ private fun BrowseBody(
     val chat by vm.mainChat.collectAsStateWithLifecycle()
     val chatTitle by vm.mainChatTitle.collectAsStateWithLifecycle()
     val cats by vm.categories.collectAsStateWithLifecycle()
+    val tags by vm.tags.collectAsStateWithLifecycle()
+    val allSources = remember(cats, tags) { cats + tags }
     val layout by vm.layout.collectAsStateWithLifecycle()
     val parts by vm.parts.collectAsStateWithLifecycle()
     val favs by vm.favorites.collectAsStateWithLifecycle()
@@ -388,13 +391,14 @@ private fun BrowseBody(
     var adding by remember { mutableStateOf(false) }
     var moreMenu by remember { mutableStateOf(false) }
     var pageDialog by remember { mutableStateOf(false) }
-    var showStrip by remember { mutableStateOf(vm.prefs.getBoolean("browse_strip", true)) }
+    var tagDialog by remember { mutableStateOf(false) }
+    var topMenu by remember { mutableStateOf(false) }
     var hideEmpty by remember { mutableStateOf(vm.prefs.getBoolean("browse_hide_empty", true)) }
     var gap by remember { mutableStateOf(vm.prefs.getInt("browse_gap", 14)) }
 
-    val computed by produceState<Map<String, List<BrowseItem>>?>(null, parts, lib, cats, stripCat, favs) {
+    val computed by produceState<Map<String, List<BrowseItem>>?>(null, parts, lib, allSources, stripCat, favs) {
         value = withContext(Dispatchers.Default) {
-            parts.associate { it.id to buildItems(it, lib, cats, stripCat, favs, vm.prefs) }
+            parts.associate { it.id to buildItems(it, lib, allSources, stripCat, favs, vm.prefs) }
         }
     }
 
@@ -412,6 +416,7 @@ private fun BrowseBody(
                     Box {
                         IconButton(onClick = { moreMenu = true }) { Icon(Icons.Filled.MoreVert, "More") }
                         DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }) {
+                            DropdownMenuItem(text = { Text("Add category") }, onClick = { tagDialog = true; moreMenu = false })
                             DropdownMenuItem(text = { Text("Page settings") }, onClick = { pageDialog = true; moreMenu = false })
                             DropdownMenuItem(text = { Text("Reset to default") }, onClick = { vm.resetParts(); moreMenu = false })
                         }
@@ -420,6 +425,14 @@ private fun BrowseBody(
                 } else {
                     IconButton(onClick = { vm.refreshLibrary() }) { Icon(Icons.Filled.Refresh, "Refresh") }
                     IconButton(onClick = { editing = true }) { Icon(Icons.Filled.Edit, "Edit Browse") }
+                    Box {
+                        IconButton(onClick = { topMenu = true }) { Icon(Icons.Filled.MoreVert, "Menu") }
+                        DropdownMenu(expanded = topMenu, onDismissRequest = { topMenu = false }) {
+                            DropdownMenuItem(text = { Text("Add category") }, onClick = { tagDialog = true; topMenu = false })
+                            DropdownMenuItem(text = { Text("Edit Browse") }, onClick = { editing = true; topMenu = false })
+                            DropdownMenuItem(text = { Text("Refresh") }, onClick = { vm.refreshLibrary(); topMenu = false })
+                        }
+                    }
                 }
             },
         )
@@ -439,35 +452,13 @@ private fun BrowseBody(
         }
 
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
-            // the strip: pick a category once, parts set to "strip" follow it
-            if (cats.isNotEmpty() && showStrip) {
-                item {
-                    val size = circleSize(layout.catSize)
-                    val shape = if (layout.catShape == 1) RoundedCornerShape(size / 4) else CircleShape
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
-                        item {
-                            CategoryCircle("All", null, size, shape, layout.showCatLabels, stripCat == null, { stripCat = null }, null)
-                        }
-                        items(cats, key = { it.id }) { c ->
-                            CategoryCircle(
-                                c.name, c.photo, size, shape, layout.showCatLabels, stripCat == c.id,
-                                { stripCat = if (stripCat == c.id) null else c.id }, null,
-                            )
-                        }
-                    }
-                }
-            }
-
             itemsIndexed(parts, key = { _, p -> p.id }, contentType = { _, _ -> "part" }) { index, part ->
                 val items = computed?.get(part.id) ?: emptyList()
                 if (computed != null && (editing || (part.visible && (!hideEmpty || items.isNotEmpty() || (part.kind == ShowKind.Categories && cats.isNotEmpty()))))) {
                     val sourceName = when (part.source) {
-                        "strip" -> cats.firstOrNull { it.id == stripCat }?.name ?: chatTitle
+                        "strip" -> allSources.firstOrNull { it.id == stripCat }?.name ?: chatTitle
                         "all" -> chatTitle
-                        else -> cats.firstOrNull { it.id == part.source }?.name ?: "Missing category"
+                        else -> allSources.firstOrNull { it.id == part.source }?.name ?: "Missing channel or category"
                     }
                     Column(Modifier.padding(bottom = gap.dp)) {
                         if (editing) {
@@ -505,6 +496,10 @@ private fun BrowseBody(
         }
     }
 
+    if (tagDialog) {
+        TagDialog(tags, onAdd = { n, k -> vm.addTag(n, k) }, onDelete = { vm.deleteTag(it) }, onClose = { tagDialog = false })
+    }
+
     if (pageDialog) {
         AlertDialog(
             onDismissRequest = { pageDialog = false },
@@ -512,10 +507,6 @@ private fun BrowseBody(
             confirmButton = { TextButton(onClick = { pageDialog = false }) { Text("Done") } },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Category strip on top", Modifier.weight(1f))
-                        Switch(showStrip, { showStrip = it; vm.prefs.edit().putBoolean("browse_strip", it).apply() })
-                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Hide parts with nothing in them", Modifier.weight(1f))
                         Switch(hideEmpty, { hideEmpty = it; vm.prefs.edit().putBoolean("browse_hide_empty", it).apply() })
@@ -540,7 +531,8 @@ private fun BrowseBody(
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     val opts: List<Pair<String, BrowsePart>> =
                         ShowKind.entries.filter { it != ShowKind.Category }.map { it.label to newPart(it) } +
-                            cats.map { "Category: ${it.name}" to newPart(ShowKind.Category).copy(source = it.id) }
+                            cats.map { "Channel: ${it.name}" to newPart(ShowKind.Category).copy(source = it.id) } +
+                            tags.map { "Category: ${it.name}" to newPart(ShowKind.Category).copy(source = it.id) }
                     for ((label, np) in opts) {
                         Text(
                             label,
@@ -563,6 +555,7 @@ private fun BrowseBody(
         PartSheet(
             part = part,
             cats = cats,
+            tags = tags,
             onChange = { vm.updatePart(it) },
             onRemove = { vm.removePart(part.id); sheetFor = null },
             onDuplicate = { val d = part.copy(id = UUID.randomUUID().toString()); vm.addPart(d); sheetFor = d.id },
@@ -602,7 +595,7 @@ private fun PartControlBar(
         ) { Text(part.kind.label.take(1), fontWeight = FontWeight.Bold) }
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
-            Text(if (part.kind == ShowKind.Category) "Category" else part.kind.label, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(if (part.kind == ShowKind.Category) "Collection" else part.kind.label, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(part.style.label, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         IconButton(onClick = onUp, enabled = canUp) { Icon(Icons.Filled.KeyboardArrowUp, "Move up") }
@@ -644,6 +637,7 @@ private fun <T> DropdownField(current: String, options: List<Pair<String, T>>, o
 private fun PartSheet(
     part: BrowsePart,
     cats: List<Category>,
+    tags: List<Category>,
     onChange: (BrowsePart) -> Unit,
     onRemove: () -> Unit,
     onDuplicate: () -> Unit,
@@ -652,7 +646,8 @@ private fun PartSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var title by remember(part.id) { mutableStateOf(part.title) }
     var word by remember(part.id) { mutableStateOf(part.word) }
-    val sources = listOf("The one picked in the strip" to "strip", "Everything" to "all") + cats.map { it.name to it.id }
+    val sources = listOf("The one picked in the channel row" to "strip", "Everything" to "all") +
+        cats.map { "Channel: ${it.name}" to it.id } + tags.map { "Category: ${it.name}" to it.id }
     val sourceLabel = sources.firstOrNull { it.second == part.source }?.first ?: "Missing category"
 
     ModalBottomSheet(onDismissRequest = onClose, sheetState = sheetState) {
@@ -667,9 +662,9 @@ private fun PartSheet(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Shows", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
                 val showsOptions = ShowKind.entries.filter { it != ShowKind.Category }.map { it.label to it.name } +
-                    cats.map { "Category: ${it.name}" to "cat:${it.id}" }
+                    cats.map { "Channel: ${it.name}" to "cat:${it.id}" } + tags.map { "Category: ${it.name}" to "cat:${it.id}" }
                 val showsLabel = if (part.kind == ShowKind.Category) {
-                    "Category: " + (cats.firstOrNull { it.id == part.source }?.name ?: "pick in Source")
+                    ((cats + tags).firstOrNull { it.id == part.source }?.let { (if (it in cats) "Channel: " else "Category: ") + it.name } ?: "pick in Source")
                 } else part.kind.label
                 DropdownField(showsLabel, showsOptions) { v ->
                     if (v.startsWith("cat:")) onChange(part.copy(kind = ShowKind.Category, source = v.removePrefix("cat:")))
@@ -1088,4 +1083,54 @@ private fun ChipRow(label: String, options: List<String>, selected: Int, onPick:
             }
         }
     }
+}
+
+@Composable
+private fun TagDialog(
+    tags: List<Category>,
+    onAdd: (String, String) -> Unit,
+    onDelete: (String) -> Unit,
+    onClose: () -> Unit,
+) {
+    var name by remember { mutableStateOf("") }
+    var words by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Add category") },
+        confirmButton = {
+            TextButton(
+                enabled = name.isNotBlank(),
+                onClick = { onAdd(name, words); name = ""; words = "" },
+            ) { Text("Add") }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text("Done") } },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    "A category groups videos by words in the title, caption or file name, like Solo or Group. Use it as a source in any part.",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(
+                    words, { words = it },
+                    label = { Text("Words to match (comma separated)") },
+                    placeholder = { Text("empty = use the name") },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (tags.isNotEmpty()) {
+                    Text("Your categories", fontWeight = FontWeight.SemiBold)
+                    for (t in tags) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(t.name)
+                                if (t.keywords.isNotBlank()) Text(t.keywords, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            IconButton(onClick = { onDelete(t.id) }) { Icon(painterResource(R.drawable.ic_delete), "Delete") }
+                        }
+                    }
+                }
+            }
+        },
+    )
 }

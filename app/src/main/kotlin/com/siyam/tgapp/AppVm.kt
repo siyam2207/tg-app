@@ -43,6 +43,22 @@ class AppVm(app: Application) : AndroidViewModel(app) {
 
     fun clearCache() = run { repo.clearCache() }
 
+    /** Genre-style categories: a name plus keywords, no photo. Channels are the photo circles. */
+    private val _tags = MutableStateFlow(decodeCategories(prefs.getString("tags", null)))
+    val tags: StateFlow<List<Category>> = _tags
+
+    fun addTag(name: String, keywords: String) {
+        val n = name.trim()
+        if (n.isEmpty()) return
+        _tags.value = _tags.value + Category(java.util.UUID.randomUUID().toString(), n, keywords.trim(), null)
+        prefs.edit().putString("tags", encodeCategories(_tags.value)).apply()
+    }
+
+    fun deleteTag(id: String) {
+        _tags.value = _tags.value.filter { it.id != id }
+        prefs.edit().putString("tags", encodeCategories(_tags.value)).apply()
+    }
+
     private val _categories = MutableStateFlow(decodeCategories(prefs.getString("categories", null)))
     val categories: StateFlow<List<Category>> = _categories
 
@@ -91,9 +107,22 @@ class AppVm(app: Application) : AndroidViewModel(app) {
         saveLayout(prefs, l)
     }
 
-    private val _parts = MutableStateFlow(
-        decodeParts(prefs.getString("browse_parts", null)).ifEmpty { defaultParts() },
-    )
+    private fun loadParts(): List<BrowsePart> {
+        val stored = decodeParts(prefs.getString("browse_parts", null))
+        if (stored.isEmpty()) {
+            prefs.edit().putBoolean("channels_part", true).apply()
+            return defaultParts()
+        }
+        if (!prefs.getBoolean("channels_part", false)) {
+            // one-time: the channel row moves from the top of Browse into a normal part
+            val n = listOf(newPart(ShowKind.Categories).copy(title = "Channels", count = 30)) + stored
+            prefs.edit().putBoolean("channels_part", true).putString("browse_parts", encodeParts(n)).apply()
+            return n
+        }
+        return stored
+    }
+
+    private val _parts = MutableStateFlow(loadParts())
     val parts: StateFlow<List<BrowsePart>> = _parts
 
     private fun setParts(l: List<BrowsePart>) {

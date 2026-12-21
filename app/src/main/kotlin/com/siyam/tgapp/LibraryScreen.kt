@@ -97,6 +97,8 @@ fun LibraryScreen(vm: AppVm, onOpen: (String) -> Unit, goSettings: () -> Unit) {
 
     var query by remember { mutableStateOf<String?>(null) }
     var selectedCat by remember { mutableStateOf<String?>(null) }
+    val tags by vm.tags.collectAsStateWithLifecycle()
+    var selectedTag by remember { mutableStateOf<String?>(null) }
     var editing by remember { mutableStateOf<Category?>(null) }
     var adding by remember { mutableStateOf(false) }
     var showDisplay by remember { mutableStateOf(false) }
@@ -194,13 +196,30 @@ fun LibraryScreen(vm: AppVm, onOpen: (String) -> Unit, goSettings: () -> Unit) {
             }
         }
 
+        // ---- category chips (genre tags) ----------------------------------------
+        if (tags.isNotEmpty()) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(tags, key = { it.id }) { t ->
+                    androidx.compose.material3.FilterChip(
+                        selected = selectedTag == t.id,
+                        onClick = { selectedTag = if (selectedTag == t.id) null else t.id },
+                        label = { Text(t.name) },
+                    )
+                }
+            }
+        }
+
         // ---- series ------------------------------------------------------------
         val cat = cats.firstOrNull { it.id == selectedCat }
-        val shown by produceState(emptyList<Pair<String, List<VideoItem>>>(), lib, cat, q, layout.sort) {
+        val tag = tags.firstOrNull { it.id == selectedTag }
+        val shown by produceState(emptyList<Pair<String, List<VideoItem>>>(), lib, cat, tag, q, layout.sort) {
             value = withContext(Dispatchers.Default) {
                 sortSeries(
                     lib.entries.mapNotNull { (name, eps) ->
-                        val e = if (cat == null) eps else eps.filter { cat.matches(it) }
+                        val e = eps.filter { (cat == null || cat.matches(it)) && (tag == null || tag.matches(it)) }
                         if (e.isEmpty() || !(q.isNullOrBlank() || name.contains(q, ignoreCase = true))) null else name to e
                     },
                     layout.sort,
@@ -390,7 +409,7 @@ private fun CategoryDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (initial == null) "New category" else "Edit category") },
+        title = { Text(if (initial == null) "New channel" else "Edit channel") },
         confirmButton = {
             TextButton(onClick = {
                 if (name.isNotBlank()) {
@@ -533,8 +552,8 @@ private fun DisplayDialog(layout: LibraryLayout, onChange: (LibraryLayout) -> Un
                 }
                 SwitchRow("Show video count badge", layout.showBadge) { onChange(layout.copy(showBadge = it)) }
 
-                SectionTitle("Categories")
-                SwitchRow("Show category row", layout.showCategories) { onChange(layout.copy(showCategories = it)) }
+                SectionTitle("Channels")
+                SwitchRow("Show channel row", layout.showCategories) { onChange(layout.copy(showCategories = it)) }
                 if (layout.showCategories) {
                     OptionRow("Size", listOf("Small" to 0, "Medium" to 1, "Large" to 2), layout.catSize) {
                         onChange(layout.copy(catSize = it))
@@ -545,7 +564,7 @@ private fun DisplayDialog(layout: LibraryLayout, onChange: (LibraryLayout) -> Un
                     SwitchRow("Show names", layout.showCatLabels) { onChange(layout.copy(showCatLabels = it)) }
                     SwitchRow("Show video counts", layout.showCatCount) { onChange(layout.copy(showCatCount = it)) }
                     SwitchRow("Show “All” circle", layout.showAllChip) { onChange(layout.copy(showAllChip = it)) }
-                    SwitchRow("Hide categories with no videos", layout.hideEmptyCats) {
+                    SwitchRow("Hide channels with no videos", layout.hideEmptyCats) {
                         onChange(layout.copy(hideEmptyCats = it))
                     }
                 }

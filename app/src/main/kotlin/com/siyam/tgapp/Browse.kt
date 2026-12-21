@@ -5,6 +5,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -391,7 +392,16 @@ private fun BrowseBody(
     var adding by remember { mutableStateOf(false) }
     var moreMenu by remember { mutableStateOf(false) }
     var pageDialog by remember { mutableStateOf(false) }
-    var tagDialog by remember { mutableStateOf(false) }
+    var createType by remember { mutableStateOf<Int?>(null) }
+    val series by vm.customSeries.collectAsStateWithLifecycle()
+    val hashtags by produceState(emptyList<Pair<String, Int>>(), lib) {
+        value = withContext(Dispatchers.Default) {
+            val re = Regex("#[\\p{L}\\p{N}_]+")
+            val m = HashMap<String, Int>()
+            for (v in lib.values.flatten()) re.findAll(v.searchText).map { it.value.lowercase() }.distinct().forEach { m.merge(it, 1, Int::plus) }
+            m.entries.sortedByDescending { it.value }.take(40).map { it.key to it.value }
+        }
+    }
     var topMenu by remember { mutableStateOf(false) }
     var hideEmpty by remember { mutableStateOf(vm.prefs.getBoolean("browse_hide_empty", true)) }
     var gap by remember { mutableStateOf(vm.prefs.getInt("browse_gap", 14)) }
@@ -416,7 +426,9 @@ private fun BrowseBody(
                     Box {
                         IconButton(onClick = { moreMenu = true }) { Icon(Icons.Filled.MoreVert, "More") }
                         DropdownMenu(expanded = moreMenu, onDismissRequest = { moreMenu = false }) {
-                            DropdownMenuItem(text = { Text("Add category") }, onClick = { tagDialog = true; moreMenu = false })
+                            DropdownMenuItem(text = { Text("Add channel") }, onClick = { createType = 0; moreMenu = false })
+                            DropdownMenuItem(text = { Text("Add category") }, onClick = { createType = 1; moreMenu = false })
+                            DropdownMenuItem(text = { Text("Add series") }, onClick = { createType = 2; moreMenu = false })
                             DropdownMenuItem(text = { Text("Page settings") }, onClick = { pageDialog = true; moreMenu = false })
                             DropdownMenuItem(text = { Text("Reset to default") }, onClick = { vm.resetParts(); moreMenu = false })
                         }
@@ -428,7 +440,9 @@ private fun BrowseBody(
                     Box {
                         IconButton(onClick = { topMenu = true }) { Icon(Icons.Filled.MoreVert, "Menu") }
                         DropdownMenu(expanded = topMenu, onDismissRequest = { topMenu = false }) {
-                            DropdownMenuItem(text = { Text("Add category") }, onClick = { tagDialog = true; topMenu = false })
+                            DropdownMenuItem(text = { Text("Add channel") }, onClick = { createType = 0; topMenu = false })
+                            DropdownMenuItem(text = { Text("Add category") }, onClick = { createType = 1; topMenu = false })
+                            DropdownMenuItem(text = { Text("Add series") }, onClick = { createType = 2; topMenu = false })
                             DropdownMenuItem(text = { Text("Edit Browse") }, onClick = { editing = true; topMenu = false })
                             DropdownMenuItem(text = { Text("Refresh") }, onClick = { vm.refreshLibrary(); topMenu = false })
                         }
@@ -496,8 +510,30 @@ private fun BrowseBody(
         }
     }
 
-    if (tagDialog) {
-        TagDialog(tags, onAdd = { n, k -> vm.addTag(n, k) }, onDelete = { vm.deleteTag(it) }, onClose = { tagDialog = false })
+    createType?.let { t ->
+        CreateDialog(
+            startType = t,
+            channels = cats,
+            categories = tags,
+            series = series,
+            hashtags = hashtags,
+            copyPhoto = { vm.copyPhoto(it) },
+            onCreate = { type, name, words, photo ->
+                when (type) {
+                    0 -> vm.saveCategory(Category(UUID.randomUUID().toString(), name, words, photo))
+                    1 -> vm.addTag(name, words)
+                    else -> vm.addSeries(name, words)
+                }
+            },
+            onDelete = { type, id ->
+                when (type) {
+                    0 -> vm.deleteCategory(id)
+                    1 -> vm.deleteTag(id)
+                    else -> vm.deleteSeries(id)
+                }
+            },
+            onClose = { createType = null },
+        )
     }
 
     if (pageDialog) {
@@ -1086,47 +1122,105 @@ private fun ChipRow(label: String, options: List<String>, selected: Int, onPick:
 }
 
 @Composable
-private fun TagDialog(
-    tags: List<Category>,
-    onAdd: (String, String) -> Unit,
-    onDelete: (String) -> Unit,
+private fun CreateDialog(
+    startType: Int,
+    channels: List<Category>,
+    categories: List<Category>,
+    series: List<Category>,
+    hashtags: List<Pair<String, Int>>,
+    copyPhoto: (android.net.Uri) -> String?,
+    onCreate: (Int, String, String, String?) -> Unit,
+    onDelete: (Int, String) -> Unit,
     onClose: () -> Unit,
 ) {
+    var type by remember { mutableStateOf(startType) }
     var name by remember { mutableStateOf("") }
     var words by remember { mutableStateOf("") }
+    var photo by remember { mutableStateOf<String?>(null) }
+    val picker = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia(),
+    ) { uri -> if (uri != null) copyPhoto(uri)?.let { photo = it } }
+
+    val typeNames = listOf("Channel", "Category", "Series")
+    val hint = when (type) {
+        0 -> "A channel is a studio or source shown as a photo circle."
+        1 -> "A category groups videos by genre, like Solo or Group."
+        else -> "A series gathers any videos with its tags under one name."
+    }
+    val existing = when (type) { 0 -> channels; 1 -> categories; else -> series }
+
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text("Add category") },
+        title = { Text("Add ${typeNames[type].lowercase()}") },
         confirmButton = {
             TextButton(
                 enabled = name.isNotBlank(),
-                onClick = { onAdd(name, words); name = ""; words = "" },
+                onClick = { onCreate(type, name.trim(), words.trim(), if (type == 0) photo else null); name = ""; words = ""; photo = null },
             ) { Text("Add") }
         },
         dismissButton = { TextButton(onClick = onClose) { Text("Done") } },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    "A category groups videos by words in the title, caption or file name, like Solo or Group. Use it as a source in any part.",
-                    fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    typeNames.forEachIndexed { i, n ->
+                        androidx.compose.material3.FilterChip(selected = type == i, onClick = { type = i }, label = { Text(n) })
+                    }
+                }
+                Text(hint, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (type == 0) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            Modifier
+                                .size(64.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .clickable {
+                                    picker.launch(
+                                        androidx.activity.result.PickVisualMediaRequest(
+                                            androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly,
+                                        ),
+                                    )
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            val p = photo
+                            if (p != null) {
+                                coil.compose.AsyncImage(java.io.File(p), null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize())
+                            } else {
+                                Text("Photo", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Text("Tap the circle to choose a photo", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
                 OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(
                     words, { words = it },
-                    label = { Text("Words to match (comma separated)") },
-                    placeholder = { Text("empty = use the name") },
+                    label = { Text("Tags, like #teamskeet #solo") },
+                    placeholder = { Text("empty = #name") },
                     modifier = Modifier.fillMaxWidth(),
                 )
-                if (tags.isNotEmpty()) {
-                    Text("Your categories", fontWeight = FontWeight.SemiBold)
-                    for (t in tags) {
+                if (hashtags.isNotEmpty()) {
+                    Text("Tags found in your videos (tap to add)", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for ((tag, n) in hashtags) {
+                            androidx.compose.material3.AssistChip(
+                                onClick = { words = if (words.isBlank()) tag else "$words $tag" },
+                                label = { Text("$tag  $n") },
+                            )
+                        }
+                    }
+                }
+                if (existing.isNotEmpty()) {
+                    Text("Your ${typeNames[type].lowercase()}s", fontWeight = FontWeight.SemiBold)
+                    for (t in existing) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(t.name)
                                 if (t.keywords.isNotBlank()) Text(t.keywords, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
-                            IconButton(onClick = { onDelete(t.id) }) { Icon(painterResource(R.drawable.ic_delete), "Delete") }
+                            IconButton(onClick = { onDelete(type, t.id) }) { Icon(painterResource(R.drawable.ic_delete), "Delete") }
                         }
                     }
                 }

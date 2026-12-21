@@ -44,6 +44,36 @@ class AppVm(app: Application) : AndroidViewModel(app) {
     fun clearCache() = run { repo.clearCache() }
 
     /** Genre-style categories: a name plus keywords, no photo. Channels are the photo circles. */
+    /** User-made series: videos carrying the series' #tag are grouped under its name. */
+    private val _series = MutableStateFlow(decodeCategories(prefs.getString("custom_series", null)))
+    val customSeries: StateFlow<List<Category>> = _series
+
+    private var raw: List<VideoItem> = emptyList()
+
+    private fun applySeries(list: List<VideoItem>): Map<String, List<VideoItem>> {
+        val s = _series.value
+        val l = if (s.isEmpty()) list else list.map { v -> s.firstOrNull { it.matches(v) }?.let { v.copy(series = it.name) } ?: v }
+        return groupBySeries(l)
+    }
+
+    private fun regroup() {
+        viewModelScope.launch(Dispatchers.Default) { _library.value = applySeries(raw) }
+    }
+
+    fun addSeries(name: String, tags: String) {
+        val n = name.trim()
+        if (n.isEmpty()) return
+        _series.value = _series.value + Category(java.util.UUID.randomUUID().toString(), n, tags.trim(), null)
+        prefs.edit().putString("custom_series", encodeCategories(_series.value)).apply()
+        regroup()
+    }
+
+    fun deleteSeries(id: String) {
+        _series.value = _series.value.filter { it.id != id }
+        prefs.edit().putString("custom_series", encodeCategories(_series.value)).apply()
+        regroup()
+    }
+
     private val _tags = MutableStateFlow(decodeCategories(prefs.getString("tags", null)))
     val tags: StateFlow<List<Category>> = _tags
 
@@ -218,8 +248,11 @@ class AppVm(app: Application) : AndroidViewModel(app) {
                 val f = cacheFile
                 val chat = _mainChat.value
                 if (chat != 0L && f.exists() && _library.value.isEmpty()) {
-                    val grouped = groupBySeries(decodeVideos(chat, f.readText()))
-                    if (_library.value.isEmpty()) _library.value = grouped
+                    val vids = decodeVideos(chat, f.readText())
+                    if (_library.value.isEmpty()) {
+                        raw = vids
+                        _library.value = applySeries(vids)
+                    }
                 }
             } catch (e: Exception) {
                 // a bad cache is simply ignored
@@ -233,7 +266,8 @@ class AppVm(app: Application) : AndroidViewModel(app) {
         refreshed = true
         run {
             val videos = repo.loadVideos(id)
-            val grouped = withContext(Dispatchers.Default) { groupBySeries(videos) }
+            raw = videos
+            val grouped = withContext(Dispatchers.Default) { applySeries(videos) }
             _library.value = grouped
             withContext(Dispatchers.IO) {
                 try {

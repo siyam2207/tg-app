@@ -14,10 +14,37 @@ data class Category(
     val photo: String?,
 )
 
+private val TAG_CHAR = Regex("[\\p{L}\\p{N}_]")
+
+/** True when [hay] contains the whole hashtag [tag] (like "#solo"), not just the start of a longer one. */
+private fun hasHashtag(hay: String, tag: String): Boolean {
+    var from = 0
+    while (true) {
+        val i = hay.indexOf(tag, from, ignoreCase = true)
+        if (i < 0) return false
+        val end = i + tag.length
+        if (end >= hay.length || !TAG_CHAR.matches(hay[end].toString())) return true
+        from = i + 1
+    }
+}
+
+/**
+ * Matches by #hashtag (whole tag) or plain words. With nothing typed it uses "#name" (spaces removed) and the name itself.
+ */
+private val keyCache = java.util.concurrent.ConcurrentHashMap<String, List<String>>()
+private val WS = Regex("\\s+")
+
+private fun Category.keys(): List<String> = keyCache.getOrPut(name + "\u0000" + keywords) {
+    keywords.split(',', ';')
+        .flatMap { p -> if ('#' in p) p.trim().split(WS) else listOf(p.trim()) }
+        .filter { it.isNotEmpty() }
+        .let { if (it.isEmpty()) listOf("#" + name.replace(" ", ""), name) else it }
+}
+
 fun Category.matches(v: VideoItem): Boolean {
-    val keys = keywords.split(',', ';').map { it.trim() }.filter { it.isNotEmpty() }.ifEmpty { listOf(name) }
     val hay = v.title + " " + v.series + " " + v.searchText
-    return keys.any { hay.contains(it, ignoreCase = true) }
+    return keys().any { k -> if (k.startsWith("#")) hasHashtag(hay, k) else hay.contains(k, ignoreCase = true) }
+}
 }
 
 fun encodeCategories(list: List<Category>): String {

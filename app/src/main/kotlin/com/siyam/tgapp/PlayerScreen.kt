@@ -103,6 +103,7 @@ private val Glass = Color(0x40FFFFFF)
 private val GlassBorder = Color(0x33FFFFFF)
 
 private const val DIALOG_SPEED = -1
+private const val DIALOG_QUALITY = -2
 
 /** Speeds you can pick by holding and dragging left/right. Holding starts at 2x. */
 private val SPEED_STOPS = listOf(0.25f, 0.5f, 1f, 1.5f, 2f, 2.5f, 3f, 3.5f, 4f)
@@ -214,6 +215,9 @@ fun PlayerScreen(repo: TdRepo, queue: List<VideoItem>, startIndex: Int, onClose:
 
     var index by remember { mutableIntStateOf(startIndex.coerceIn(0, queue.lastIndex)) }
     val item = queue[index]
+    // 0 = highest; remembered for the next video
+    var wantedQuality by remember { mutableIntStateOf(prefs.getInt("pl_quality", 0)) }
+    var switchAt by remember { mutableStateOf<Long?>(null) }
 
     val exo: ExoPlayer = remember { ExoPlayer.Builder(ctx).build() }
     val currentItem by rememberUpdatedState(item)
@@ -227,7 +231,9 @@ fun PlayerScreen(repo: TdRepo, queue: List<VideoItem>, startIndex: Int, onClose:
     }
 
     fun dropCache(v: VideoItem) {
-        if (!prefs.getBoolean("keep_cache", false)) repo.deleteFile(v.fileId)
+        if (prefs.getBoolean("keep_cache", false)) return
+        repo.deleteFile(v.fileId)
+        for (copy in v.variants) repo.deleteFile(copy.fileId)
     }
 
     // ---- state ---------------------------------------------------------
@@ -288,13 +294,16 @@ fun PlayerScreen(repo: TdRepo, queue: List<VideoItem>, startIndex: Int, onClose:
     }
 
     // ---- load media whenever the episode changes --------------------------
-    LaunchedEffect(index) {
+    LaunchedEffect(index, wantedQuality) {
         val v = queue[index]
-        Stats.recordPlay(prefs, v)
+        val resumeAt = switchAt
+        switchAt = null
+        if (resumeAt == null) Stats.recordPlay(prefs, v)
+        val file = v.variantFor(wantedQuality)
         val src = ProgressiveMediaSource.Factory(TdDataSource.Factory(repo))
-            .createMediaSource(MediaItem.fromUri(Uri.parse("td:///${v.fileId}?size=${v.size}")))
+            .createMediaSource(MediaItem.fromUri(Uri.parse("td:///${file.fileId}?size=${file.size}")))
         val saved = if (resumeOn) prefs.getLong(posKey(v), 0L) else 0L
-        exo.setMediaSource(src, saved)
+        exo.setMediaSource(src, resumeAt ?: saved)
         exo.playbackParameters = PlaybackParameters(speed)
         exo.prepare()
         exo.playWhenReady = true
@@ -743,6 +752,9 @@ fun PlayerScreen(repo: TdRepo, queue: List<VideoItem>, startIndex: Int, onClose:
                         }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (item.variants.size > 1) {
+                            Pill("${item.variantFor(wantedQuality).quality()}p") { dialog = DIALOG_QUALITY }
+                        }
                         Pill("+$skipSec") { seekBy(skipSec * 1000L) }
                         Pill("${speedLabel(speed)}x") { dialog = DIALOG_SPEED }
                     }
@@ -778,6 +790,36 @@ fun PlayerScreen(repo: TdRepo, queue: List<VideoItem>, startIndex: Int, onClose:
                                     label = { Text("${speedLabel(s)}x") },
                                 )
                             }
+                        }
+                    }
+                },
+            )
+        } else if (type == DIALOG_QUALITY) {
+            val playingNow = item.variantFor(wantedQuality).quality()
+            AlertDialog(
+                onDismissRequest = { dialog = null },
+                confirmButton = { TextButton(onClick = { dialog = null }) { Text("Close") } },
+                title = { Text("Quality") },
+                text = {
+                    Column {
+                        for (copy in item.variants) {
+                            val q = copy.quality()
+                            Text(
+                                (if (q == playingNow) "● " else "○ ") + "${q}p · %.0f MB".format(copy.size / 1048576.0),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        // picking the best one means "always highest"
+                                        val next = if (copy == item.variants.first()) 0 else q
+                                        if (next != wantedQuality) {
+                                            switchAt = exo.currentPosition
+                                            wantedQuality = next
+                                            prefs.edit().putInt("pl_quality", next).apply()
+                                        }
+                                        dialog = null
+                                    }
+                                    .padding(vertical = 12.dp),
+                            )
                         }
                     }
                 },

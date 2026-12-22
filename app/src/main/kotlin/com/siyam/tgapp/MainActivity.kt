@@ -19,6 +19,9 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val layout by vm.layout.collectAsStateWithLifecycle()
+            val upload by vm.uploader.state.collectAsStateWithLifecycle()
+            val view = androidx.compose.ui.platform.LocalView.current
+            androidx.compose.runtime.SideEffect { view.keepScreenOn = upload.running }
             AppTheme(layout.accent, layout.amoled, layout.accentHex, layout.fontScale) {
                 Surface(Modifier.fillMaxSize()) { App(vm) }
             }

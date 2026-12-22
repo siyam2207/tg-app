@@ -31,6 +31,7 @@ import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.automirrored.filled.List
@@ -167,6 +168,7 @@ private fun Home(vm: AppVm, onPlay: (List<VideoItem>, Int) -> Unit) {
             NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 0.dp) {
                 NavigationBarItem(selected = tab == 0, onClick = { tab = 0 }, icon = { Icon(Icons.Filled.Home, null) }, label = { Text("Browse") })
                 NavigationBarItem(selected = tab == 1, onClick = { tab = 1 }, icon = { Icon(Icons.AutoMirrored.Filled.List, null) }, label = { Text("Library") })
+                NavigationBarItem(selected = tab == 3, onClick = { tab = 3 }, icon = { Icon(Icons.Filled.Add, null) }, label = { Text("Upload") })
                 NavigationBarItem(selected = tab == 2, onClick = { tab = 2 }, icon = { Icon(Icons.Filled.Settings, null) }, label = { Text("Settings") })
             }
         },
@@ -175,6 +177,7 @@ private fun Home(vm: AppVm, onPlay: (List<VideoItem>, Int) -> Unit) {
             when (tab) {
                 0 -> BrowseScreen(vm, onOpen = { openSeries = it }, onPlay = onPlay, goSettings = { tab = 2 })
                 1 -> LibraryScreen(vm, onOpen = { openSeries = it }, goSettings = { tab = 2 })
+                3 -> UploadScreen(vm)
                 else -> SettingsScreen(vm, done = { tab = 0 })
             }
         }

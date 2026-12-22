@@ -17,6 +17,9 @@ class AppVm(app: Application) : AndroidViewModel(app) {
 
     val auth get() = repo.authState
 
+    /** Lives here so an upload carries on while you use the other tabs. */
+    val uploader = Uploader(app, repo, viewModelScope)
+
     private val _apiId = MutableStateFlow(prefs.getInt("api_id", 0))
     private val _apiHash = MutableStateFlow(prefs.getString("api_hash", "") ?: "")
     val apiId: StateFlow<Int> = _apiId
@@ -53,7 +56,7 @@ class AppVm(app: Application) : AndroidViewModel(app) {
     private fun applySeries(list: List<VideoItem>): Map<String, List<VideoItem>> {
         val s = _series.value
         val l = if (s.isEmpty()) list else list.map { v -> s.firstOrNull { it.matches(v) }?.let { v.copy(series = it.name) } ?: v }
-        return groupBySeries(l)
+        return groupBySeries(mergeQualities(l))
     }
 
     private fun regroup() {

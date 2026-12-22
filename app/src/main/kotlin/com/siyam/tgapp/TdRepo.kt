@@ -2,6 +2,7 @@ package com.siyam.tgapp
 
 import android.content.Context
 import android.os.Build
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
 import org.drinkless.tdlib.Client
@@ -30,7 +31,14 @@ class TdRepo(private val ctx: Context) {
         client = Client.create({ obj -> onUpdate(obj) }, null, null)
     }
 
+    /** Outcome of sent messages, keyed by the temporary message id. */
+    private val sends = java.util.concurrent.ConcurrentHashMap<Long, CompletableDeferred<String?>>()
+
+    private fun sendResult(tempId: Long) = sends.getOrPut(tempId) { CompletableDeferred() }
+
     private fun onUpdate(obj: TdApi.Object) {
+        if (obj is TdApi.UpdateMessageSendSucceeded) sendResult(obj.oldMessageId).complete(null)
+        if (obj is TdApi.UpdateMessageSendFailed) sendResult(obj.oldMessageId).complete(obj.error.message)
         if (obj is TdApi.UpdateAuthorizationState) {
             val state = obj.authorizationState
             if (state is TdApi.AuthorizationStateWaitTdlibParameters) {
@@ -98,6 +106,33 @@ class TdRepo(private val ctx: Context) {
         return chats.chatIds.map { id ->
             val chat = call(TdApi.GetChat(id)) as TdApi.Chat
             id to chat.title
+        }
+    }
+
+    // ---- upload ----------------------------------------------------------
+
+    /** Posts a local video file to [chatId] and returns once Telegram has all of it. */
+    suspend fun sendVideo(chatId: Long, path: String, caption: String, durationSec: Int, width: Int, height: Int) {
+        val content = TdApi.InputMessageVideo()
+        content.video = TdApi.InputFileLocal(path)
+        content.addedStickerFileIds = IntArray(0)
+        content.duration = durationSec
+        content.width = width
+        content.height = height
+        content.supportsStreaming = true
+        content.caption = TdApi.FormattedText(caption, arrayOf())
+        val request = TdApi.SendMessage()
+        request.chatId = chatId
+        request.inputMessageContent = content
+        val temp = call(request) as TdApi.Message
+        try {
+            val error = sendResult(temp.id).await()
+            if (error != null) throw TdException(-1, "Upload failed: $error")
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            client?.send(TdApi.DeleteMessages(chatId, longArrayOf(temp.id), true), null)
+            throw e
+        } finally {
+            sends.remove(temp.id)
         }
     }
 

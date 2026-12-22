@@ -12,6 +12,8 @@ data class VideoItem(
     val thumbFileId: Int = 0,
     /** Caption + file name, used to match categories. */
     val searchText: String = "",
+    /** All quality copies of this video, best first. Empty when there is only one. Not cached. */
+    val variants: List<VideoItem> = emptyList(),
 )
 
 private val EPISODE_RE = Regex(

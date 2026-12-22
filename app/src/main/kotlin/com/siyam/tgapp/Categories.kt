@@ -45,7 +45,6 @@ fun Category.matches(v: VideoItem): Boolean {
     val hay = v.title + " " + v.series + " " + v.searchText
     return keys().any { k -> if (k.startsWith("#")) hasHashtag(hay, k) else hay.contains(k, ignoreCase = true) }
 }
-}
 
 fun encodeCategories(list: List<Category>): String {
     val arr = JSONArray()
